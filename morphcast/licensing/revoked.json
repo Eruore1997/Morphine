@@ -1,0 +1,4 @@
+{
+  "comment": "Revoked Morphcast license ids. The issuer ships an updated copy of this file with every app update (issuer/licensectl.py revoke writes both copies).",
+  "licenses": []
+}
