@@ -1,0 +1,24 @@
+# Core — required for the desktop app and dry-run
+numpy>=1.26
+PySide6>=6.7
+opencv-python>=4.9
+sounddevice>=0.4.6          # microphone input for lip sync (Linux: also needs `sudo apt install libportaudio2`)
+huggingface_hub>=0.26       # model downloads (scripts/download_models.py)
+pyvirtualcam>=0.12          # virtual camera frame sender (driver: scripts/setup_camera.py)
+cryptography>=42            # optional: fast Ed25519 for license keys (pure-Python fallback ships built-in)
+pytest>=8                   # tests (tests/test_licensing.py, tests/test_latency.py)
+
+# ── GPU engines (install on the NVIDIA rig; CUDA build of torch first) ──
+# pip install torch --index-url https://download.pytorch.org/whl/cu124
+#
+# Lucy Edit Dev (open weights) + LTX-Video:
+# diffusers>=0.36          # LucyEditPipeline; if missing, use:
+#                            pip install git+https://github.com/huggingface/diffusers
+# transformers accelerate
+
+# StreamDiffusion (per-frame realtime):
+# pip install git+https://github.com/cumulo-autumn/StreamDiffusion
+
+# ── Optional extras ──────────────────────────────────────────────────────
+# mediapipe                # person matte (fallback mask otherwise)
+# torchao                  # fp8 weight-only quantization (Ada/Hopper GPUs)

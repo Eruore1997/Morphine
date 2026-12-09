@@ -1,0 +1,6 @@
+# License issuer secrets — never push these anywhere.
+private-key.json
+ledger.json
+revoked.json
+heartbeats/
+*.audit.json
