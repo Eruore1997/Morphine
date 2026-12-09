@@ -1,7 +1,0 @@
-7. **Hosted no-GPU version.** Reserved `lucy-api` slot + Lucy 2.0 API key;
-   heartbeat endpoint upgrade for live concurrent-use enforcement.
-8. **Self-serve checkout (built, deploy when ready).** `issuer/server/` — a
-   small license server: Paystack (cards / bank / USSD / mobile money) and
-   crypto via NOWPayments (BTC, ETH, USDT…) confirm payment through signed
-   webhooks and mint MC1 keys automatically; `/heartbeats` intake returns
-   the live revocation list. Setup guide: `issuer/server/README.md`.
