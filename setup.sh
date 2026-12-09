@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# Morphcast one-click installer (Linux / macOS).
+#
+#   bash setup.sh                     # core + model prompt
+#   bash setup.sh --with-gpu          # also install CUDA torch (NVIDIA)
+#   bash setup.sh --tier gguf         # install + download this weight tier
+#   bash setup.sh --no-models         # skip the model download step
+set -euo pipefail
+
+TIER="realtime"
+WITH_GPU=0
+NO_MODELS=0
+for arg in "$@"; do
+  case "$arg" in
+    --with-gpu) WITH_GPU=1 ;;
+    --no-models) NO_MODELS=1 ;;
+    --tier=*) TIER="${arg#--tier=}" ;;
+    --tier) shift; TIER="$1" ;;
+    *) echo "unknown option: $arg"; exit 1 ;;
+  esac
+done
+
+PYTHON="${PYTHON:-python3}"
+
+echo "── Morphcast installer ────────────────────────────────────────────"
+if ! "$PYTHON" -c 'import sys; assert sys.version_info >= (3, 10)' 2>/dev/null; then
+  echo "Python 3.10+ is required. Found: $($PYTHON --version 2>&1)"
+  echo "Install it (e.g. sudo apt install python3.11-venv) and re-run."
+  exit 1
+fi
+
+echo "1/6  creating virtual environment (.venv)"
+"$PYTHON" -m venv .venv
+# shellcheck disable=SC1091
+source .venv/bin/activate
+
+echo "2/6  upgrading pip"
+pip install --upgrade pip wheel >/dev/null
+
+echo "3/6  installing core dependencies"
+pip install -r requirements.txt
+
+if [ "$WITH_GPU" = "1" ]; then
+  echo "4/6  installing CUDA torch (NVIDIA GPU)"
+  pip install torch --index-url https://download.pytorch.org/whl/cu124
+else
+  echo "4/6  skipping CUDA torch (re-run with --with-gpu for diffusion engines)"
+fi
+
+echo "5/6  model weights"
+if [ "$NO_MODELS" = "0" ]; then
+  python scripts/download_models.py --tier "$TIER" || \
+    echo "model download failed or was interrupted — it is resumable, just re-run: python scripts/download_models.py --tier $TIER"
+  echo
+  echo "checking what actually landed on disk..."
+  python scripts/download_models.py --status --tier "$TIER" || \
+    echo "NOTE: weights are optional for the baseline engine — the app runs without them. Download again anytime."
+else
+  echo "skipped (--no-models). Later: python scripts/download_models.py --status"
+fi
+
+# ── 6/6 license bootstrap ────────────────────────────────────────────────
+# Owner machine: on first run this creates YOUR issuer keypair, mints a
+# 10-year dev license and activates it. For buyer machines, delete this
+# block from the installer you ship — buyers paste a key you send them.
+echo "6/6  license"
+if [ ! -f issuer/private-key.json ]; then
+  python issuer/licensectl.py keygen
+fi
+if ! python -m morphcast --license-status >/dev/null 2>&1; then
+  TOKEN=$(python issuer/licensectl.py issue --days 3650 --note "dev machine" | sed -n 3p)
+  python -m morphcast --activate "$TOKEN" || \
+    echo "license activation skipped — activate later: python -m morphcast --activate <KEY>"
+else
+  echo "license already active on this machine:"
+  python -m morphcast --license-status | head -2 || true
+fi
+
+echo
+echo "Done. Disk notes: this app folder (.venv + code) is about 1 GB without CUDA"
+echo "torch. Model weights do NOT live in this folder — they are cached in your"
+echo "user profile (~/.cache/huggingface/hub, or set HF_HOME); the status table"
+echo "above shows the exact location and what is present."
+echo "Activate and run:"
+echo "  source .venv/bin/activate"
+echo "  python -m morphcast                    # desktop app"
+echo "  python -m morphcast --list-mics        # pick a mic for lip sync"
+echo "  python -m morphcast --dry-run --frames 60   # no-camera smoke test"
