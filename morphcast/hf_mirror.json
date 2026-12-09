@@ -1,0 +1,5 @@
+{
+  "_readme": "Distributed mirror config: installers pull weights from this account first, official repos stay as automatic fallback.",
+  "owner": "morphcam",
+  "repos": {}
+}

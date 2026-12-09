@@ -1,0 +1,5 @@
+{
+  "_readme": "Rename this file to hf_mirror.json (keep it next to model_source.py, or in the project root) and fill in your Hugging Face username. Morphcast then pulls model weights from YOUR account first — one mirror repo per model, same name as the official repo (e.g. owner 'alice' turns stabilityai/sd-turbo into alice/sd-turbo). Use scripts/publish_models.py to upload your local copies once. The official repos remain the automatic fallback, so a partial mirror is still useful. The 'repos' map optionally overrides single repos with exact ids (custom names allowed). Delete this example file after renaming if you like — it is never read.",
+  "owner": "",
+  "repos": {}
+}
