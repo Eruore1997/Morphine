@@ -1,0 +1,15 @@
+# Morphcast build artifacts
+__pycache__/
+*.pyc
+.venv/
+frames/
+.morphcast-demo/
+*.egg-info/
+.pytest_cache/
+
+# License issuer secrets - never commit these
+issuer/private-key.json
+issuer/ledger.json
+issuer/revoked.json
+issuer/heartbeats/
+issuer/*.audit.json
