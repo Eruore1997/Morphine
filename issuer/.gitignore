@@ -4,3 +4,6 @@ ledger.json
 revoked.json
 heartbeats/
 *.audit.json
+
+# License server runtime data (orders, heartbeat intake)
+server-data/
