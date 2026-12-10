@@ -39,6 +39,15 @@ def env(tmp_path, monkeypatch):
     return tmp_path
 
 
+@pytest.fixture(autouse=True)
+def _force_enforcement(monkeypatch):
+    """These tests exercise the enforcement logic itself (locks, expiry,
+    tamper paths), independent of where the shipped test-build master
+    switch (LICENSES_ENABLED) currently stands."""
+    from morphcast.licensing import gate as gate_module
+    monkeypatch.setattr(gate_module, "LICENSES_ENABLED", True)
+
+
 def make_gate(public_key, *, now=None, revoked=None, device=None, store=None):
     return LicenseGate(
         public_key=public_key,
@@ -49,7 +58,7 @@ def make_gate(public_key, *, now=None, revoked=None, device=None, store=None):
     )
 
 
-# ── crypto backend ────────────────────────────
+# ── crypto backend ────────────────────────────────────────────────────────
 def test_rfc8032_vector():
     """RFC 8032 test 1: fixed seed, empty message, published signature."""
     seed = bytes.fromhex("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60")
@@ -82,7 +91,7 @@ def test_keygen_selftest():
     assert crypto.selftest()
 
 
-# ── tokens ────────────────────────────────────
+# ── tokens ────────────────────────────────────────────────────────────────
 def test_issue_and_verify_roundtrip(keys):
     seed, public = keys
     token, payload = issue_token(seed, days=30, note="client A", tier="pro")
@@ -133,7 +142,7 @@ def test_wrong_issuer_key(keys):
     assert err.value.reason == "bad_signature"
 
 
-# ── gate: activation + time lock ──────────
+# ── gate: activation + time lock ──────────────────────────────────────
 def test_missing_then_activate_then_active(keys, env):
     seed, public = keys
     gate = make_gate(public, now=NOW)
@@ -168,7 +177,7 @@ def test_expiry_set_by_the_issuer_not_the_user(keys, env):
     assert gate_end.evaluate().reason == "expired"
 
 
-# ── gate: device binding (one device at a time) ───
+# ── gate: device binding (one device at a time) ───────────────────────
 def test_hard_bound_token_rejects_other_device(keys, env):
     seed, public = keys
     token, payload = issue_token(seed, days=5, device="MCDEV-9999-8888-7777-6666")
@@ -197,7 +206,7 @@ def test_device_id_format():
     assert len(device_id().replace("MCDEV-", "").replace("-", "")) == 16
 
 
-# ── gate: clock rollback + revocation ────
+# ── gate: clock rollback + revocation ────────────────────────────────
 def test_clock_rollback_detected(keys, env):
     seed, public = keys
     token, _ = issue_token(seed, days=100)
@@ -230,7 +239,7 @@ def test_mid_run_expiry_simulated(keys, env):
     assert gate_later.evaluate().reason == "expired"
 
 
-# ── observation trail ─────────────────────
+# ── observation trail ─────────────────────────────────────────────────
 def test_heartbeat_chain_and_audit(keys, env, tmp_path):
     seed, public = keys
     token, payload = issue_token(seed, days=30, issued_at=NOW)

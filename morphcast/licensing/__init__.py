@@ -19,12 +19,13 @@ RFC 8032 fallback).
 
 from .crypto import BACKEND
 from .device import describe_device, device_id, machine_uid, normalize_device_id
-from .gate import LicenseGate, LicenseStatus, build_default_gate, load_revoked
+from .gate import LICENSES_ENABLED, LicenseGate, LicenseStatus, build_default_gate, load_revoked
 from .store import LicenseStore
 from .tokens import LicenseError, issue_token, new_license_id, verify_token
 
 __all__ = [
     "BACKEND",
+    "LICENSES_ENABLED",
     "LicenseError",
     "LicenseGate",
     "LicenseStatus",

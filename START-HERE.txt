@@ -42,11 +42,10 @@ IF A WINDOW FLASHES AND CLOSES INSTANTLY
       - Type:  .\setup.bat   or   .\run.bat
     The error now stays on screen - screenshot it and report it.
 
-LICENSE
-  * Fresh machines start LOCKED. Paste the license key you received:
-      python -m morphcast --activate YOUR-KEY
-    or use the LICENSE panel inside the app.
-  * Check status anytime:
+LICENSE (TEST BUILD - NONE NEEDED)
+  * This test build runs fully unlocked - no license key required.
+    License enforcement returns in the launch build.
+  * You can still check the gate anytime:
       python -m morphcast --license-status
 
 WHERE MODELS LIVE

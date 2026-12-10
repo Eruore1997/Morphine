@@ -42,6 +42,33 @@ from .tokens import LicenseError, TOKEN_PREFIX, verify_token
 ROLLBACK_TOLERANCE_S = 86_400      # 24h of NTP drift allowance
 HEARTBEAT_POST_GAP_S = 3_600       # online heartbeat at most once an hour
 
+# ── master switch ──────────────────────────────────────────────────────
+# LAUNCH SWITCH — flip to True when it's time to sell.
+#
+# False (test build): every entry point (GUI / CLI / headless) sees an
+# always-active status, so the app runs fully unlocked with no license key.
+# The activation machinery (--activate, --license-status, issuer/licensectl.py)
+# stays fully functional either way, so re-enabling for launch is a one-line
+# change plus a rebuild via scripts/build_dist.py.
+LICENSES_ENABLED = False
+
+
+def _open_status(device: str) -> LicenseStatus:
+    """Always-active status used while license enforcement is off."""
+    return LicenseStatus(
+        state="active",
+        reason="licensing_disabled",
+        detail="license enforcement is OFF in this test build — set "
+               "LICENSES_ENABLED = True in morphcast/licensing/gate.py for launch",
+        license_id="TESTBUILD-OPEN",
+        tier="open",
+        features=["all"],
+        device_id=device,
+        bound="",
+        expires_at=0.0,
+        remaining_seconds=0.0,
+    )
+
 
 @dataclass
 class LicenseStatus:
@@ -92,7 +119,7 @@ class LicenseGate:
         self.clock = clock
         self._last_post = 0.0
 
-    # ── helpers ──────────────────────────────────────────────────
+    # ── helpers ──────────────────────────────────────────────────────
     def _locked(self, reason: str, detail: str = "") -> LicenseStatus:
         state = self.store.read()
         if state:
@@ -120,9 +147,11 @@ class LicenseGate:
             remaining_seconds=exp - now,
         )
 
-    # ── actions ──────────────────────────────────────────────────
+    # ── actions ──────────────────────────────────────────────────────
     def activate(self, token: str) -> LicenseStatus:
         """Verify and store a freshly pasted license key."""
+        if not LICENSES_ENABLED:
+            return _open_status(self.device)
         if self.public_key is None:
             return self._locked("not_configured",
                                 "no issuer public key in this build — run issuer/licensectl.py keygen once")
@@ -160,6 +189,8 @@ class LicenseGate:
 
     def evaluate(self, now: float | None = None) -> LicenseStatus:
         """Full check: signature → revocation → device → time → clock guard."""
+        if not LICENSES_ENABLED:
+            return _open_status(self.device)
         if self.public_key is None:
             return self._locked("not_configured",
                                 "no issuer public key in this build — run issuer/licensectl.py keygen once")
@@ -209,7 +240,7 @@ class LicenseGate:
         self._post_heartbeat(state)
         return self._describe(payload, state)
 
-    # ── observation: online heartbeat (optional, best-effort) ──
+    # ── observation: online heartbeat (optional, best-effort) ────────
     def _post_heartbeat(self, state: dict[str, Any]) -> None:
         """POST the trail to the issuer's endpoint when configured online.
 
@@ -234,7 +265,7 @@ class LicenseGate:
         except Exception:  # noqa: BLE001 — offline is fine, trail stays local
             pass
 
-    # ── audit export ─────────────────────────────────────────────
+    # ── audit export ─────────────────────────────────────────────────
     def export_audit(self, path: str | Path) -> Path:
         """Write the usage trail to a JSON file the issuer can read."""
         state = self.store.read()
@@ -245,7 +276,7 @@ class LicenseGate:
         return out
 
 
-# ── package assets ────────────────────────────────────────────────
+# ── package assets ────────────────────────────────────────────────────
 def package_asset(name: str) -> Path:
     return Path(__file__).resolve().parent / name
 
