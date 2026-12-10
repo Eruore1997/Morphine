@@ -22,6 +22,7 @@ from pathlib import Path
 import numpy as np
 
 from .config import PipelineConfig, looks_table
+from .capture import camera_devices
 from .engines import ENGINE_INFO, LightweightEngine, build_engine
 from .latency import LatencyMonitor
 from .licensing import build_default_gate
@@ -103,7 +104,7 @@ class PreviewWindow(QMainWindow):
     """Pop-out preview: floats above other apps, drives the virtual camera.
 
     The video here is exactly what Zoom / OBS / Discord receive when the
-virtual camera is on — same frames, same transforms.
+    virtual camera is on — same frames, same transforms.
     """
 
     virtualcamRequested = Signal(bool)   # True = start, False = stop
@@ -218,7 +219,7 @@ class Worker(QObject):
             self.guard = LipSyncGuard(cfg.engine.width, cfg.engine.height,
                                       preserve_eyes=cfg.preserve_eyes, enabled=True)
 
-    # ── slots (run in the worker thread) ──────────────────────
+    # ── slots (run in the worker thread) ──────────────────────────────
     def on_start(self, source_id: str) -> None:
         if self.running:
             return
@@ -346,7 +347,7 @@ class Worker(QObject):
         index = int(source_id.split(":")[1])
         return WebcamSource(index, self.cfg.engine.width, self.cfg.engine.height, self.cfg.engine.fps)
 
-    # ── frame loop ──────────────────────────────────────────
+    # ── frame loop ────────────────────────────────────────────────────
     def _tick(self) -> None:
         if not self.running:
             return
@@ -371,7 +372,16 @@ class Worker(QObject):
 
         with monitor.stage("matte"):
             if frame.matte is None:
-                frame = self.matte(frame, self._timestamps)
+                try:
+                    frame = self.matte(frame, self._timestamps)
+                except Exception as exc:  # noqa: BLE001
+                    # the person matte must never kill the frame loop —
+                    # pass the frame through with a full matte (guard no-ops)
+                    if not getattr(self, "_matte_warned", False):
+                        self._matte_warned = True
+                        self.statusChanged.emit(
+                            f"matte unavailable, frames pass through: {exc}")
+                    frame.matte = np.ones(frame.image.shape[:2], np.float32)
             self._timestamps += 33
 
         engine = self.engine
@@ -464,7 +474,7 @@ class MainWindow(_WindowBase):  # noqa: F821 — _WindowBase is QMainWindow when
         layout.setContentsMargins(14, 14, 14, 14)
         layout.setSpacing(14)
 
-        # ── left column ──────────────────────────────────
+        # ── left column ───────────────────────────────────────────────
         left = QVBoxLayout()
         left.setSpacing(10)
 
@@ -476,9 +486,21 @@ class MainWindow(_WindowBase):  # noqa: F821 — _WindowBase is QMainWindow when
         left.addWidget(section("SOURCE"))
         self.source_combo = QComboBox()
         self.source_combo.addItem("Synthetic demo (no camera)", "synthetic")
-        for index in range(4):
-            self.source_combo.addItem(f"Webcam {index}", f"cam:{index}")
+        try:
+            devices = camera_devices()
+        except Exception:  # noqa: BLE001 — camera listing must never block the window
+            devices = []
+        for index, name in devices:
+            self.source_combo.addItem(f"{index}: {name}", f"cam:{index}")
+        if not devices:
+            # nothing detected (or no way to check) — keep the classic
+            # indices so a working camera can still be selected by hand
+            for index in range(4):
+                self.source_combo.addItem(f"Webcam {index} (not detected)", f"cam:{index}")
         left.addWidget(self.source_combo)
+        if devices:
+            print("[morphcast] cameras on this machine: "
+                  + "  ·  ".join(f"{i}: {n}" for i, n in devices), flush=True)
 
         left.addWidget(section("MODEL"))
         self.model_combo = QComboBox()
@@ -612,13 +634,13 @@ class MainWindow(_WindowBase):  # noqa: F821 — _WindowBase is QMainWindow when
         scroll.setFixedWidth(324)
         layout.addWidget(scroll)
 
-        # ── preview ──────────────────────────────────
+        # ── preview ───────────────────────────────────────────────────
         self.preview = PreviewLabel()
         layout.addWidget(self.preview, stretch=1)
 
         self.setCentralWidget(root)
 
-        # ── toolbar ───────────────────────────────────
+        # ── toolbar ───────────────────────────────────────────────────
         bar = self.statusBar()
         self.status_label = QLabel("ready")
         self.fps_label = QLabel("")
@@ -647,7 +669,7 @@ class MainWindow(_WindowBase):  # noqa: F821 — _WindowBase is QMainWindow when
         container.setLayout(tb)
         self.setCentralWidget(container)
 
-        # ── wiring ────────────────────────────────────
+        # ── wiring ────────────────────────────────────────────────────
         self.thread.start()
         self.load_btn.clicked.connect(self._request_load)
         self.start_btn.clicked.connect(self._toggle_start)
@@ -705,7 +727,7 @@ class MainWindow(_WindowBase):  # noqa: F821 — _WindowBase is QMainWindow when
             QTimer.singleShot(1900, lambda: self.model_combo.setCurrentIndex(2))
             QTimer.singleShot(2600, self._selftest_finish)
 
-    # ── actions ──────────────────────────────────
+    # ── actions ───────────────────────────────────────────────────────
     def _request_load(self) -> None:
         engine_id = self.model_combo.currentData()
         self.load_btn.setEnabled(False)
@@ -780,7 +802,7 @@ class MainWindow(_WindowBase):  # noqa: F821 — _WindowBase is QMainWindow when
         if self.preview_win is not None:   # keep the pop-out's button in sync
             self.preview_win.set_vcam_active(target == "virtualcam")
 
-    # ── reference image ──────────────────────────
+    # ── reference image ──────────────────────────────────────────────
     def _pick_reference(self) -> None:
         from PySide6.QtWidgets import QFileDialog
 
@@ -806,11 +828,11 @@ class MainWindow(_WindowBase):  # noqa: F821 — _WindowBase is QMainWindow when
         self.ref_thumb.setPixmap(pixmap.scaledToWidth(260, Qt.SmoothTransformation))
         self.ref_clear.setEnabled(True)
 
-    # ── lip sync ─────────────────────────────────
+    # ── lip sync ──────────────────────────────────────────────────────
     def _toggle_lipsync(self, enabled: bool) -> None:
         self.worker.lipSyncChanged.emit(enabled)
 
-    # ── microphone (audio-driven lip sync) ───────
+    # ── microphone (audio-driven lip sync) ────────────────────────
     def _populate_mics(self) -> None:
         """Enumerate every input device; degrade gracefully without sounddevice."""
         self.mic_combo.blockSignals(True)
@@ -854,7 +876,7 @@ class MainWindow(_WindowBase):  # noqa: F821 — _WindowBase is QMainWindow when
         if selector is not None:
             self.worker.micChanged.emit(str(selector))
 
-    # ── license (time lock + one-device binding) ─
+    # ── license (time lock + one-device binding) ───────────────────
     def _activate_license(self) -> None:
         key = self.license_input.toPlainText().strip()
         if not key:
@@ -904,7 +926,7 @@ class MainWindow(_WindowBase):  # noqa: F821 — _WindowBase is QMainWindow when
         QApplication.clipboard().setText(self._license_status.device_id)
         self.status_label.setText("device id copied — send it to the issuer for a bound key")
 
-    # ── latency calculator ───────────────────────
+    # ── latency calculator ──────────────────────────────────────
     def _save_latency_report(self) -> None:
         from PySide6.QtWidgets import QFileDialog
 
@@ -916,7 +938,7 @@ class MainWindow(_WindowBase):  # noqa: F821 — _WindowBase is QMainWindow when
         self.worker._report_path = path   # consumed inside the worker's next tick
         self.status_label.setText("saving latency report…")
 
-    # ── preview ──────────────────────────────────
+    # ── preview ───────────────────────────────────────────────────────
     def _show_frame(self, image: np.ndarray) -> None:
         self._last_frame = image
         if self.preview_win is not None:            # video lives in the pop-out
@@ -929,7 +951,7 @@ class MainWindow(_WindowBase):  # noqa: F821 — _WindowBase is QMainWindow when
             self.preview.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation
         ))
 
-    # ── pop-out preview + virtual camera ──────
+    # ── pop-out preview + virtual camera ──────────────────────
     def _toggle_popout(self) -> None:
         if self.preview_win is not None:
             self.preview_win.close()
@@ -978,7 +1000,7 @@ class MainWindow(_WindowBase):  # noqa: F821 — _WindowBase is QMainWindow when
         else:
             self.status_label.setText("virtual camera stopped")
 
-    # ── Morphcast's own virtual camera driver (no OBS needed) ──
+    # ── Morphcast's own virtual camera driver (no OBS needed) ─────────────
     def _refresh_vcam_status(self) -> None:
         try:
             status = vcam_status()
