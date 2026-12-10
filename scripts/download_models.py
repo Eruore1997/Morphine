@@ -3,9 +3,9 @@
 
 Why a downloader instead of models inside the repo/zip?
   GitHub hard-caps single files at 100 MB and the weights run 2.5–58 GB per
-model, so models can never live in a Git repo or a normal zip. Instead you
-run ONE command at install time; downloads are resumable, public (no API
-key), and cached under HF_HOME. Re-running skips what you already have.
+  model, so models can never live in a Git repo or a normal zip. Instead you
+  run ONE command at install time; downloads are resumable, public (no API
+  key), and cached under HF_HOME. Re-running skips what you already have.
 
 Usage
   python scripts/download_models.py --list                 # sizes per tier
@@ -36,6 +36,7 @@ from __future__ import annotations
 import argparse
 import fnmatch
 import os
+import shutil
 import sys
 from pathlib import Path
 
@@ -81,7 +82,7 @@ class Entry:
         return pat.format(quant=quant) if "{quant}" in pat else pat
 
 
-# ── the weight sources (repo ids verified Dec 2026) ────
+# ── the weight sources (repo ids verified Dec 2026) ──────────────
 ENTRIES: dict[str, Entry] = {
     # diffusers layout; fp16-variant subset only (engine passes variant="fp16")
     "sd-turbo": Entry(
@@ -134,13 +135,13 @@ ENGINE_TO_KEYS: dict[str, list[str]] = {
 }
 
 
-# ── status: what actually landed on disk? ────────
+# ── status: what actually landed on disk? ──────────────────────
 def hub_cache_dir() -> Path:
     """Mirror huggingface_hub's cache resolution without importing it.
 
     Order: HF_HUB_CACHE (or HUGGINGFACE_HUB_CACHE), then $HF_HOME/hub, then
-the default ~/.cache/huggingface/hub — which on Windows is
-C:\\Users\\<you>\\.cache\\huggingface\\hub, NOT inside the app folder.
+    the default ~/.cache/huggingface/hub — which on Windows is
+    C:\\Users\\<you>\\.cache\\huggingface\\hub, NOT inside the app folder.
     """
     env = os.environ.get("HF_HUB_CACHE") or os.environ.get("HUGGINGFACE_HUB_CACHE")
     if env:
@@ -165,7 +166,7 @@ def locate_repo(repo: str, root: Path | None) -> Path | None:
     """Where the weights for one repo live on disk, or None if absent.
 
     Checks BOTH cache names: the official repo id and the mirror repo id
-(weights downloaded from your mirror are cached under models--<mirror>).
+    (weights downloaded from your mirror are cached under models--<mirror>).
     """
     if root is not None:
         staged = root / repo.replace("/", "__")
@@ -378,12 +379,28 @@ def main(argv: list[str] | None = None) -> int:
     if not keys:
         print("nothing selected — pass --tier (see --list). Defaulting to --tier realtime\n")
         keys = TIERS["realtime"]
-
+    keys = list(dict.fromkeys(keys))     # dedupe, keep order
     root = Path(args.root).expanduser() if args.root else None
-    print(f"downloading {len(set(keys))} repo(s){' into ' + str(root) if root else ''}"
-          f"{' (dry run)' if args.dry_run else ''}")
+
+    # pre-flight: say what this costs and whether the disk can take it
+    planned_gb = sum(ENTRIES[k].gb for k in keys)
+    target_dir = root if root is not None else hub_cache_dir()
+    probe = target_dir if target_dir.exists() else (target_dir.parent or Path("."))
+    try:
+        free_gb = shutil.disk_usage(probe).free / 1e9
+    except OSError:
+        free_gb = -1.0
+    print(f"downloading {len(keys)} repo(s){' into ' + str(target_dir) if not args.dry_run else ''}"
+          f"{' (dry run)' if args.dry_run else ''} — ~{planned_gb:.1f} GB on disk")
     print(f"weight source: {describe_mirror()}")
-    for key in dict.fromkeys(keys):     # dedupe, keep order
+    if not args.dry_run:
+        if free_gb >= 0:
+            print(f"free space there: {free_gb:.1f} GB")
+        if 0 <= free_gb < planned_gb:
+            print("  WARNING: less free space than this download needs — it will fail midway.")
+            print("  pick a smaller --tier (see --list) or free up space; re-running resumes.")
+
+    for key in keys:                    # dedupe, keep order
         download(ENTRIES[key], args.quant, root, args.dry_run)
     print("\nall set — run:  python -m morphcast")
     return 0

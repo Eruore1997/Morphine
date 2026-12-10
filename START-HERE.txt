@@ -15,8 +15,16 @@ INSTALL (once)
      Windows only unpacks that one file and nothing will work.
   2. Open the extracted "morphcast" folder.
   3. Double-click setup.bat.
-     - The first run downloads dependencies (~1 GB) and model weights;
-       it can take a while. Do not close the window.
+     - The first run downloads dependencies (~1 GB) and then ALL model
+       weights for every engine (~120 GB total, from public Hugging Face
+       repos - no account needed). Do not close the window while it runs.
+     - Downloads are resumable: an interruption loses nothing. Re-run
+       setup.bat and it continues where it stopped; finished files are
+       never re-downloaded.
+     - Short on disk? Smaller bundles:
+         setup.bat --tier realtime    (~2.5 GB, realtime engine only)
+         setup.bat --tier gguf        (~15 GB, quantised Lucy + Qwen)
+         setup.bat --no-models        (skip downloads entirely)
      - NVIDIA GPU? For the diffusion engines re-run:
          setup.bat --with-gpu
   4. When asked "Launch Morphcast now?" press Enter.
@@ -51,5 +59,15 @@ LICENSE (TEST BUILD - NONE NEEDED)
 WHERE MODELS LIVE
   * Weights are NOT in this folder. They are cached in your user profile:
       C:\Users\<you>\.cache\huggingface\hub
-    Check status / re-download:
+    Check status:
       python scripts\download_models.py --status
+    Re-download / complete the full bundle:
+      setup.bat                              (resumable, skips finished files)
+      python scripts\download_models.py --tier all
+
+CAMERAS IN THE SOURCE PANEL
+  * The SOURCE list shows real device names, e.g. "0: Integrated Webcam",
+    "1: OBS Virtual Camera" - only cameras that actually deliver frames.
+    From a terminal you can list them without opening the GUI:
+      run.bat --list-cameras
+    Pick one from the command line with:  run.bat --camera 1

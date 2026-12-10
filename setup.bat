@@ -4,11 +4,14 @@ REM ============================================================
 REM  Morphcast one-click installer (Windows)
 REM  Double-click this file, or run from PowerShell:  .\setup.bat
 REM
-REM    setup.bat                    core deps + realtime model tier
+REM    setup.bat                    core deps + ALL model tiers (full download)
 REM    setup.bat --with-gpu         also install CUDA torch (NVIDIA)
-REM    setup.bat --tier gguf        install + download this weight tier
+REM    setup.bat --tier realtime    only the realtime weights (~2.5 GB)
+REM    setup.bat --tier gguf        quantised Lucy/Qwen weights (~15 GB)
 REM    setup.bat --no-models        skip the model download step
 REM    setup.bat --dev-license      OWNER ONLY: self-issue a dev license
+REM  Model downloads are resumable: re-running setup.bat never
+REM  re-downloads files that already finished.
 REM ============================================================
 setlocal enabledelayedexpansion
 
@@ -31,7 +34,7 @@ if not exist "morphcast\__init__.py" (
   exit /b 1
 )
 
-set TIER=realtime
+set TIER=all
 set WITH_GPU=0
 set NO_MODELS=0
 set DEV_LICENSE=0
@@ -82,7 +85,7 @@ if not defined PY (
     echo even when real Pythons are installed. Fix in one minute:
     echo.
     echo   1. Press Start, type:  manage app execution aliases   and open it
-    echo   2. Turn OFF the switches next to python.exe and python3.exe
+       echo   2. Turn OFF the switches next to python.exe and python3.exe
     echo   3. Run setup.bat again - it will find your real Python itself.
     echo.
   )
@@ -128,16 +131,12 @@ if "%WITH_GPU%"=="1" (
   echo 4/6  skipping CUDA torch ^(re-run with --with-gpu for diffusion engines^)
 )
 
-echo 5/6  model weights ^(tier: %TIER%^)
+echo 5/6  model weights ^(tier: %TIER% - ALL engines by default^)
 echo      tip: set MORPHCAST_HF_MIRROR_OWNER=yourname before this step to pull
 echo      weights from your own Hugging Face mirror - see the README section
 echo      "Your own Hugging Face mirror". Official repos stay the fallback.
 if "%NO_MODELS%"=="0" (
-  python scripts\download_models.py --tier %TIER% || echo model download failed or was interrupted - it is resumable, just re-run: python scripts\download_models.py --tier %TIER%
-  echo.
-  echo checking what actually landed on disk...
-  python scripts\download_models.py --status --tier %TIER%
-  if errorlevel 1 echo NOTE: weights are optional for the baseline engine - the app runs without them. Download again anytime.
+  call :download_models
 ) else (
   echo skipped --no-models. Later: python scripts\download_models.py --status
 )
@@ -172,6 +171,8 @@ echo Done. Disk notes: this app folder (.venv + code) is about 1 GB without CUDA
 echo torch. Model weights do NOT live in this folder - they are cached in your
 echo user profile, e.g.
 echo   C:\Users\YourName\.cache\huggingface\hub  ^(the status table above shows it^)
+echo The full 'all' tier is ~120 GB on disk across every engine. Interrupted
+echo downloads resume: just re-run setup.bat - finished files are skipped.
 echo Later sessions: double-click run.bat to start the app.
 echo.
 
@@ -191,6 +192,29 @@ if errorlevel 1 (
 )
 pause
 exit /b 0
+
+REM ---------------------------------------------------------------------
+REM Model download (tier set by --tier, default: ALL models).
+REM Resumable by design: finished files are skipped on every re-run.
+REM ---------------------------------------------------------------------
+:download_models
+echo      checking what is already on disk...
+python scripts\download_models.py --status --tier %TIER%
+echo      downloading - safe to interrupt, re-run setup.bat to resume...
+python scripts\download_models.py --tier %TIER%
+if errorlevel 1 (
+  echo      first pass stopped - retrying once; it resumes where it left off...
+  python scripts\download_models.py --tier %TIER%
+)
+if errorlevel 1 (
+  echo      download incomplete - re-run setup.bat anytime to resume; finished
+  echo      files are never re-downloaded. Or run:
+  echo        python scripts\download_models.py --tier %TIER%
+)
+echo      final weights status:
+python scripts\download_models.py --status --tier %TIER%
+if errorlevel 1 echo NOTE: weights are optional for the baseline engine - the app runs without them. Re-run setup.bat anytime to resume.
+goto :eof
 
 REM ---------------------------------------------------------------------
 REM Interpreter probe helpers. Each returns without touching PY on failure.

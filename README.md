@@ -83,18 +83,18 @@ reset. On the CLI: `--reference target.jpg`.
 Two complementary mechanisms:
 
 1. **The lip-sync guard** (on by default, needs no audio) runs after every
-engine and composites your real mouth — and optionally eyes — from the
-original camera frame back into the output with feathered elliptical
-masks. Lip movements, blinks and expressions stay genuinely yours at
-full frame rate, on any hardware, under any model. Perfect sync by
-construction, because the pixels are yours.
+   engine and composites your real mouth — and optionally eyes — from the
+   original camera frame back into the output with feathered elliptical
+   masks. Lip movements, blinks and expressions stay genuinely yours at
+   full frame rate, on any hardware, under any model. Perfect sync by
+   construction, because the pixels are yours.
 
 2. **Audio-driven mode** uses your **microphone of choice** — laptop mic,
-USB mic, headset, audio interface, or a virtual cable (VB-Cable,
-VoiceMeeter, BlackHole). It produces a per-frame mouth state (openness,
-speaking gate, rough viseme bucket) that rides in every frame's
-metadata, drives the GUI level meter, and feeds audio-driven adapters
-such as **MuseTalk** (real-time, MIT) when you install them.
+   USB mic, headset, audio interface, or a virtual cable (VB-Cable,
+   VoiceMeeter, BlackHole). It produces a per-frame mouth state (openness,
+   speaking gate, rough viseme bucket) that rides in every frame's
+   metadata, drives the GUI level meter, and feeds audio-driven adapters
+   such as **MuseTalk** (real-time, MIT) when you install them.
 
 ### Pick your microphone
 
@@ -125,9 +125,9 @@ For rendered clips there are optional audio-driven adapters in
 `morphcast/lipsync/audio_driven.py`:
 
 - **MuseTalk** — real-time mouth regeneration, MIT license; attach the
-chosen mic with `MuseTalkLive().attach_mic(MicCapture("usb headset"))`;
+  chosen mic with `MuseTalkLive().attach_mic(MicCapture("usb headset"))`;
 - **LatentSync 1.6** — ByteDance's diffusion re-sync for offline clips
-(512×512, min 18 GB VRAM; 1.5 needs 8 GB).
+  (512×512, min 18 GB VRAM; 1.5 needs 8 GB).
 
 Neither is required for the live webcam pipeline.
 
@@ -140,7 +140,7 @@ output** (matte → transform → lip-guard → output, plus end-to-end p50/p95
 and achieved fps).
 
 - **GUI** — the LATENCY panel updates every second; **Save latency report…**
-exports one CSV row per frame (all stages + inputs + e2e).
+  exports one CSV row per frame (all stages + inputs + e2e).
 - **CLI** — a live line every 5s, a final table, and
   `--latency-csv latency.csv` for spreadsheets:
 
@@ -169,44 +169,44 @@ python issuer/licensectl.py revoke MC-7K3A-2Q9F           # kill a leaked key
 ```
 
 - The **private key** stays in `issuer/private-key.json` (gitignored — back
-it up). The **public half** ships inside the app, so nobody can forge or
-extend a key — not by editing payloads, not by copying files.
+  it up). The **public half** ships inside the app, so nobody can forge or
+  extend a key — not by editing payloads, not by copying files.
 - **Shipping to someone?** Send them the app **without the `issuer/` folder**
-— their copy only needs the public key that is already baked in
-(`morphcast/licensing/public_key.b64`), and their installer should skip
-the step-6/6 bootstrap block.
+  — their copy only needs the public key that is already baked in
+  (`morphcast/licensing/public_key.b64`), and their installer should skip
+  the step-6/6 bootstrap block.
 - **Time lock**: the key expires exactly when you signed it to. The app
-re-checks every 30s — the moment it lapses (even mid-session) the pipeline
-stops and the lock screen asks for a new key. `setup.sh` bootstraps a
-10-year dev license on your own machine automatically.
+  re-checks every 30s — the moment it lapses (even mid-session) the pipeline
+  stops and the lock screen asks for a new key. `setup.sh` bootstraps a
+  10-year dev license on your own machine automatically.
 - **One device**: keys are either **hard-bound** (`--bind-device`, signed
-into the token — unforgeable) or **soft-bound** (lock to the first device
-that activates; copying the state folder to another machine is detected
-and rejected). The GUI shows the device id with a copy button so buyers
-can send it to you.
+  into the token — unforgeable) or **soft-bound** (lock to the first device
+  that activates; copying the state folder to another machine is detected
+  and rejected). The GUI shows the device id with a copy button so buyers
+  can send it to you.
 - **Observation**: every activation/run/lock event lands in a chain-hashed
-heartbeat trail. Buyers export it with `python -m morphcast
---export-audit audit.json`; you import it (`licensectl heartbeat
-audit.json`) and the ledger shows each device that used the key — one key
-on several machines is instantly visible, then `revoke` it. When the
-cloud-hosted phase lands, the same trail POSTs to your endpoint
-(`heartbeat_url` config) for live concurrent-use detection.
+  heartbeat trail. Buyers export it with `python -m morphcast
+  --export-audit audit.json`; you import it (`licensectl heartbeat
+  audit.json`) and the ledger shows each device that used the key — one key
+  on several machines is instantly visible, then `revoke` it. When the
+  cloud-hosted phase lands, the same trail POSTs to your endpoint
+  (`heartbeat_url` config) for live concurrent-use detection.
 - **Rollback shield**: turning the system clock backwards >24h past the
-newest time the app saw locks the app too (`clock_rollback`).
+  newest time the app saw locks the app too (`clock_rollback`).
 
 Buyer-side commands: `--activate <KEY>` · `--license-status` ·
 `--export-audit audit.json`.
 
 ## Install — step by step
 
-**What you need:** Python 3.10+, git, ~6 GB free disk for the default
-bundle (up to ~120 GB for every fp16 editor), and for the diffusion
+**What you need:** Python 3.10+, git, ~6 GB free disk for the realtime
+bundle (~126 GB for the full 'all' tier), and for the diffusion
 engines an NVIDIA GPU (8 GB VRAM minimum, 12–16 GB comfortable).
 
 > **Do the models come in the zip?** No — on purpose. GitHub hard-caps
 > files at 100 MB and the weights run 2.5–58 GB per model, so a repo or a
 > zip cannot carry them. Instead one command downloads them at install
-time (resumable, public, no API key, cached locally). Want a single
+> time (resumable, public, no API key, cached locally). Want a single
 > pre-packed folder for offline installs? See "Offline install" below.
 
 ### 1. Get the code
@@ -228,12 +228,14 @@ Linux/macOS installer and PowerShell has no `bash`.
 | Linux / macOS | `bash setup.sh --with-gpu` |
 
 That creates `.venv`, installs the core dependencies (numpy, PySide6,
-OpenCV, sounddevice, huggingface_hub), downloads the default `realtime`
-weight tier, **and bootstraps your license** (step 6/6: creates the issuer
+OpenCV, sounddevice, huggingface_hub), downloads the default `all` weight
+tier — every model, ~120 GB (resumable; re-running setup.bat skips finished
+files) — **and bootstraps your license** (step 6/6: creates the issuer
 key on first run, mints a 10-year dev license and activates it — owner
 machines only; buyers paste a key from you instead). Flags: `--with-gpu`
-(CUDA torch), `--tier gguf` (or any tier, both `--tier gguf` and
-`--tier=gguf` forms work), `--no-models`.
+(CUDA torch), `--tier realtime` (~2.5 GB) or `--tier gguf` (~15 GB) for a
+smaller bundle (both `--tier gguf` and `--tier=gguf` forms work),
+`--no-models` to skip downloads.
 
 When the installer finishes it stays open and offers to launch Morphcast
 right away. The window closing right after installation is normal — the
@@ -272,9 +274,10 @@ pip install git+https://github.com/cumulo-autumn/StreamDiffusion
 ```bash
 python scripts/download_models.py --list          # tiers + sizes
 python scripts/download_models.py --status        # what is ALREADY on disk
-python scripts/download_models.py --tier realtime # default, ~2.5 GB
+python scripts/download_models.py --tier realtime # ~2.5 GB, realtime engine only
 python scripts/download_models.py --tier gguf     # quantised editors, ~15 GB
 python scripts/download_models.py --tier keyframe # full fp16 editors, ~100 GB
+python scripts/download_models.py --tier all      # everything, ~120 GB
 python scripts/download_models.py --for-engine rival-rt
 ```
 
@@ -361,21 +364,21 @@ Then point installs at the mirror — any ONE of these is enough:
 Notes:
 
 - Public mirror repos need **no token on install machines** — installation
-stays keyless. With `--private` repos, installs need a READ token:
-`HF_TOKEN=hf_...`.
+  stays keyless. With `--private` repos, installs need a READ token:
+  `HF_TOKEN=hf_...`.
 - If an upstream repo is gated, you accept its terms once when *you*
-download; whoever installs from your mirror never sees that gate.
+  download; whoever installs from your mirror never sees that gate.
 - Engine `model_id` overrides (local paths, custom repos) always pass
-through untouched — only the official default ids are mirrored.
+  through untouched — only the official default ids are mirrored.
 - Verify anytime: `python -m morphcast --models-status` (or
-`download_models.py --status`) shows the active mirror plus every
-model's FOUND / PARTIAL / MISSING state and real on-disk size.
+  `download_models.py --status`) shows the active mirror plus every
+  model's FOUND / PARTIAL / MISSING state and real on-disk size.
 - License: re-hosting must comply with each model's own license — check
-every model card before publishing (Lucy Edit Dev is non-commercial).
+  every model card before publishing (Lucy Edit Dev is non-commercial).
 - GitHub vs Hugging Face: the accounts don't sync with each other. The
-practical link is the config file — the zip/GitHub build you distribute
-carries `hf_mirror.json` with your HF username, so your GitHub build and
-your HF weights always travel together.
+  practical link is the config file — the zip/GitHub build you distribute
+  carries `hf_mirror.json` with your HF username, so your GitHub build and
+  your HF weights always travel together.
 
 ### 4. Smoke test (no camera needed)
 
@@ -462,18 +465,18 @@ and the config file does the same via `"model_id": "./models/…"`.
 1. `python -m morphcast`
 2. Source: synthetic demo or your webcam.
 3. Model: **Rival RT** is preselected → **Load model** (Lightweight needs
-no loading).
+   no loading).
 4. Look: pick a preset or type your own instruction (Lucy trigger words
-help: **Change** clothing, **Replace** subject, **Add** wearables,
-**Transform to** scene/style).
+   help: **Change** clothing, **Replace** subject, **Add** wearables,
+   **Transform to** scene/style).
 5. Reference image: optional; use Qwen Edit or Lightweight to condition on
-it.
+   it.
 6. Lip sync: keep the guard on — that's the feature that makes swaps
-watchable. Optional: pick your mic under AUDIO INPUT for audio-driven
-mode.
+   watchable. Optional: pick your mic under AUDIO INPUT for audio-driven
+   mode.
 7. Output: **Preview in app**, **Virtual camera** (a webcam named
-"Morphcast Camera" that Zoom / Discord / Teams pick like any camera —
-driver install is one click, see step 5), or **Network stream (MJPEG)**.
+   "Morphcast Camera" that Zoom / Discord / Teams pick like any camera —
+   driver install is one click, see step 5), or **Network stream (MJPEG)**.
 
 The window is fully resizable from `900×560` up to fullscreen: the video
 follows the window size instantly (aspect ratio preserved), the side panel
@@ -544,7 +547,7 @@ latency monitor (camera read+age · mic age+buffer · per-stage · e2e p50/p95)
 
 | Symptom | Fix |
 | --- | --- |
-| App folder is only ~1 GB — did the models download? | Probably not — but check, don't guess: `python scripts/download_models.py --status` (or `python -m morphcast --models-status`). It shows FOUND / PARTIAL / MISSING per model with real sizes and the cache path. Weights live in `C:\Users\<you>\.cache\huggingface\hub` (Windows) / `~/.cache/huggingface` (Linux/macOS), never inside the app folder — a ~1 GB folder is a complete base install and the Lightweight engine runs fine without any model. Missing weights: re-run `python scripts/download_models.py --tier realtime` (resumable). |
+| App folder is only ~1 GB — did the models download? | Probably not — but check, don't guess: `python scripts/download_models.py --status` (or `python -m morphcast --models-status`). It shows FOUND / PARTIAL / MISSING per model with real sizes and the cache path. Weights live in `C:\Users\<you>\.cache\huggingface\hub` (Windows) / `~/.cache/huggingface` (Linux/macOS), never inside the app folder — a ~1 GB folder is a complete base install and the Lightweight engine runs fine without any model. Missing weights: re-run `setup.bat` or `python scripts/download_models.py --tier all` (resumable). |
 | `no microphone name matching "…"` | Run `python -m morphcast --list-mics` and copy the exact fragment; USB mics need a Refresh in the GUI. |
 | `Microphone support needs sounddevice` | `pip install sounddevice`; on Linux also `sudo apt install libportaudio2`. macOS: allow mic access in System Settings → Privacy → Microphone for your terminal/app. |
 | Mic listed but silent | Check OS privacy settings; some virtual cables need their driver app running. |
