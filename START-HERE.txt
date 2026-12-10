@@ -1,0 +1,56 @@
+MORPHCAST - QUICK START (Windows)
+=================================
+
+WHAT YOU NEED
+  * Windows 10/11, 64-bit
+  * Python 3.10 or newer: https://www.python.org/downloads/
+    -> On the FIRST installer screen, tick "Add python.exe to PATH".
+    -> setup.bat also finds Python on its own (py launcher, common install
+       folders), so this usually works even if PATH was not set.
+
+INSTALL (once)
+  1. Extract this WHOLE zip to a normal folder, e.g. C:\Morphcast
+     (right-click the zip -> "Extract All").
+     Do NOT run setup.bat from inside the zip window in Explorer -
+     Windows only unpacks that one file and nothing will work.
+  2. Open the extracted "morphcast" folder.
+  3. Double-click setup.bat.
+     - The first run downloads dependencies (~1 GB) and model weights;
+       it can take a while. Do not close the window.
+     - NVIDIA GPU? For the diffusion engines re-run:
+         setup.bat --with-gpu
+  4. When asked "Launch Morphcast now?" press Enter.
+
+EVERY DAY USE
+  * Double-click run.bat in the morphcast folder.
+
+IF IT SAYS "No usable Python 3.10+ was found"
+  Your PC probably HAS Python - Windows just cannot see it. The Microsoft
+  Store shortcut is intercepting the "python" command.
+  1. Press Start, type:  manage app execution aliases   and open it
+  2. Turn OFF the switches next to python.exe and python3.exe
+  3. Run setup.bat again - it now finds real Python automatically.
+  If Python really is not installed, get it from
+  https://www.python.org/downloads/ and tick "Add python.exe to PATH".
+
+IF A WINDOW FLASHES AND CLOSES INSTANTLY
+  * That almost always means the .bat file was run from inside the zip
+    (see step 1) - extract the WHOLE zip first, then run setup.bat.
+  * To see the error message, run the .bat from a terminal:
+      - Open the extracted morphcast folder in Explorer, Shift+Right-click
+        an empty spot -> "Open PowerShell window here"
+      - Type:  .\setup.bat   or   .\run.bat
+    The error now stays on screen - screenshot it and report it.
+
+LICENSE
+  * Fresh machines start LOCKED. Paste the license key you received:
+      python -m morphcast --activate YOUR-KEY
+    or use the LICENSE panel inside the app.
+  * Check status anytime:
+      python -m morphcast --license-status
+
+WHERE MODELS LIVE
+  * Weights are NOT in this folder. They are cached in your user profile:
+      C:\Users\<you>\.cache\huggingface\hub
+    Check status / re-download:
+      python scripts\download_models.py --status
