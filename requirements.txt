@@ -2,6 +2,7 @@
 numpy>=1.26
 PySide6>=6.7
 opencv-python>=4.9
+pygrabber>=0.2 ; sys_platform == 'win32'   # camera device names for the SOURCE list (Windows DirectShow)
 sounddevice>=0.4.6          # microphone input for lip sync (Linux: also needs `sudo apt install libportaudio2`)
 huggingface_hub>=0.26       # model downloads (scripts/download_models.py)
 pyvirtualcam>=0.12          # virtual camera frame sender (driver: scripts/setup_camera.py)

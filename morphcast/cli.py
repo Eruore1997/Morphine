@@ -12,6 +12,10 @@ Pick a microphone for audio-driven lip sync (any device on the machine):
     python -m morphcast --headless --source webcam --audio-lipsync --mic "usb headset"
     python -m morphcast --headless --source webcam --audio-lipsync --mic-device 2
 
+List cameras and pick one (device names from DirectShow on Windows):
+    python -m morphcast --list-cameras
+    python -m morphcast --headless --source webcam --camera 1
+
 OBS over network (cloud GPU box):
     python -m morphcast --headless --source webcam --output mjpeg --mjpeg-port 8081
 
@@ -229,6 +233,10 @@ def main(argv: list[str] | None = None) -> int:
                         help="microphone by device index (see --list-mics)")
     parser.add_argument("--list-mics", action="store_true",
                         help="list every microphone on this machine and exit")
+    parser.add_argument("--list-cameras", action="store_true",
+                        help="list every camera on this machine (index + device name) and exit")
+    parser.add_argument("--camera", type=int, default=None, metavar="INDEX",
+                        help="camera index to capture from (see --list-cameras)")
     parser.add_argument("--models-status", action="store_true",
                         help="show which model weights are on disk (sizes, partial "
                              "downloads, cache location), then exit")
@@ -274,6 +282,19 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  [{mic['index']:>3}] {mic['name']}")
             print(f"       {mic['hostapi']} · {mic['channels']} ch · {mic['samplerate']} Hz{mark}")
         print("\npick one with: --mic-device <index>   or   --mic \"<name fragment>\"")
+        return 0
+    if args.list_cameras:
+        from .capture import camera_devices
+
+        devices = camera_devices()
+        if not devices:
+            print("no cameras detected — check the cable, OS privacy settings, and")
+            print("whether another app (Zoom / OBS / Teams) is holding the camera")
+            return 1
+        print("cameras actively available on this machine:")
+        for index, name in devices:
+            print(f"  [{index}] {name}")
+        print("\npick one with: --camera <index>   or in the GUI SOURCE panel")
         return 0
     if args.list_looks:
         for look_id, look in looks_table().items():
@@ -356,6 +377,8 @@ def main(argv: list[str] | None = None) -> int:
         cfg.mic.name = ""
     if args.reference:
         cfg.reference_image = args.reference
+    if args.camera is not None:
+        cfg.camera_index = args.camera
 
     if not args.headless and not args.dry_run:
         from .gui import run_gui

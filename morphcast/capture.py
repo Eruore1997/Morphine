@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import math
+import os
+import sys
 import time
 from typing import Iterator
 
@@ -77,11 +79,16 @@ class WebcamSource:
         if self._cap is None:
             import cv2  # local import: optional dependency
 
-            self._cap = cv2.VideoCapture(self.index)
             if isinstance(self.index, int):
+                # DirectShow on Windows: opens faster than the MSMF default
+                # AND its device order matches the DirectShow names listed in
+                # the SOURCE panel, so "1: Logitech ..." really is index 1.
+                self._cap = cv2.VideoCapture(self.index, camera_backend())
                 self._cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)
                 self._cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)
                 self._cap.set(cv2.CAP_PROP_FPS, self.fps)
+            else:
+                self._cap = cv2.VideoCapture(self.index)
         return self._cap
 
     def frames(self) -> Iterator[Frame]:
@@ -103,3 +110,78 @@ class OBSVirtualCamSource(WebcamSource):
 
     def __init__(self, index: int = 1, **kwargs) -> None:
         super().__init__(index=index, **kwargs)
+
+
+# ── camera discovery: (index, human-readable name) pairs ─────────────────
+
+def camera_backend() -> int:
+    """OpenCV backend used for local camera indices.
+
+    Windows defaults to DirectShow (fast open, stable device order that
+    matches the names from dshow_camera_names). Override with the
+    MORPHCAST_CAMERA_BACKEND env var: dshow | msmf | any | ffmpeg.
+    """
+    import cv2  # local import: optional dependency
+
+    default = "dshow" if sys.platform == "win32" else "any"
+    name = os.environ.get("MORPHCAST_CAMERA_BACKEND", default).strip().lower()
+    return {"dshow": cv2.CAP_DSHOW, "msmf": cv2.CAP_MSMF,
+            "any": cv2.CAP_ANY, "ffmpeg": cv2.CAP_FFMPEG}.get(name, cv2.CAP_ANY)
+
+
+def dshow_camera_names() -> list[str]:
+    """DirectShow video-input device names, in device order (Windows).
+
+    pygrabber is a tiny pure-Python wrapper around comtypes; when it is not
+    installed (or this is not Windows) we return [] and the caller falls
+    back to probing camera indices with OpenCV.
+    """
+    try:
+        from pygrabber.dshow_graph import FilterGraph
+
+        return [str(n).strip() for n in FilterGraph().get_input_devices()
+                if str(n).strip()]
+    except Exception:  # noqa: BLE001 — any comtypes/DirectShow hiccup → fallback
+        return []
+
+
+def camera_opens(index: int) -> bool:
+    """True when OpenCV can actually grab one frame from a camera index."""
+    try:
+        import cv2  # local import: optional dependency
+    except ImportError:
+        return False
+    try:
+        cap = cv2.VideoCapture(index, camera_backend())
+        ok = cap.isOpened() and bool(cap.read()[0])
+        cap.release()
+        return ok
+    except Exception:  # noqa: BLE001 — a broken driver must not break listing
+        return False
+
+
+def camera_devices(max_probe: int = 4, max_listed: int = 10) -> list[tuple[int, str]]:
+    """Cameras actively available on this machine, as (OpenCV index, name).
+
+    Windows: names come from DirectShow — 'Integrated Webcam', 'OBS Virtual
+    Camera', 'Logitech ...' — in the same device order OpenCV walks with the
+    DirectShow backend, so the name next to an index is the camera that
+    index opens. Each named camera is verified with a real frame grab, so a
+    device held hostage by another app drops off the list; if NONE can be
+    opened the plain name list is still returned so you can try by hand.
+
+    Without pygrabber (other OS / minimal install): probe indices
+    0..max_probe-1 and keep only cameras that deliver a frame, labelled
+    'Camera 0', 'Camera 1', ...
+    """
+    names = dshow_camera_names()[:max_listed]
+    if names:
+        usable = [(i, n) for i, n in enumerate(names) if camera_opens(i)]
+        if usable:
+            return usable
+        return list(enumerate(names))
+    devices: list[tuple[int, str]] = []
+    for index in range(max_probe):
+        if camera_opens(index):
+            devices.append((index, f"Camera {index}"))
+    return devices

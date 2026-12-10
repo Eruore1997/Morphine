@@ -39,6 +39,21 @@ class PersonMatte:
 
     def __call__(self, frame: Frame, timestamp_ms: int) -> Frame:
         h, w = frame.image.shape[:2]
+        try:
+            matte = self._compute(frame, timestamp_ms, h, w)
+        except Exception:
+            # the matte must NEVER kill the frame loop (camera preview, lip
+            # guard): fall back to whatever we already have, then to the
+            # soft centre mask, then to a full matte
+            matte = frame.matte
+            if matte is None:
+                try:
+                    matte = self._fallback(h, w)
+                except Exception:
+                    matte = np.ones((h, w), np.float32)
+        return Frame(image=frame.image, matte=matte, meta=frame.meta)
+
+    def _compute(self, frame: Frame, timestamp_ms: int, h: int, w: int) -> np.ndarray:
         matte = frame.matte
         seg = self._load()
         if seg is not None:
@@ -58,7 +73,7 @@ class PersonMatte:
                 matte = matte if matte is not None else self._fallback(h, w)
         elif matte is None:
             matte = self._fallback(h, w)
-        return Frame(image=frame.image, matte=matte, meta=frame.meta)
+        return matte
 
     @staticmethod
     def _fallback(h: int, w: int) -> np.ndarray:
@@ -72,5 +87,10 @@ class PersonMatte:
         from numpy.lib.stride_tricks import sliding_window_view
 
         padded = np.pad(m, k // 2, mode="edge")
-        m = sliding_window_view(padded, (k, k))[:h, :w].dot(kernel.reshape(-1))
+        # windows are (h, w, k, k); contract BOTH window axes with BOTH
+        # kernel axes. The old `windows.dot(kernel.reshape(-1))` tried to
+        # contract the last axis (k) against a flat (k*k,) vector and raised
+        # "shapes (h, w, 9, 9) and (81,) not aligned" on every single frame.
+        windows = sliding_window_view(padded, (k, k))[:h, :w]
+        m = np.tensordot(windows, kernel, axes=([2, 3], [0, 1]))
         return np.clip(m, 0, 1)
