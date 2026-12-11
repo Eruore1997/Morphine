@@ -89,12 +89,19 @@ class WebcamSource:
                 # raise, or return a closed capture while poisoning DirectShow
                 # for the rest of the process. So every attempt is wrapped and
                 # we fall through DSHOW → MSMF → CAP_ANY before giving up.
+                names = {cv2.CAP_DSHOW: "dshow", cv2.CAP_MSMF: "msmf",
+                         cv2.CAP_ANY: "any", cv2.CAP_FFMPEG: "ffmpeg"}
                 backends = [camera_backend()]
+                preferred = working_backend_for(self.index)
+                if preferred is not None and preferred in names.values():
+                    # camera_devices() already found the backend that delivers
+                    # frames for this index (machines polluted with virtual
+                    # camera drivers often have a DSHOW that cannot capture by
+                    # index at all) — start there, skip the broken attempts
+                    backends = [b for b, n in names.items() if n == preferred]
                 for other in (cv2.CAP_DSHOW, cv2.CAP_MSMF, cv2.CAP_ANY):
                     if other not in backends:
                         backends.append(other)
-                names = {cv2.CAP_DSHOW: "dshow", cv2.CAP_MSMF: "msmf",
-                         cv2.CAP_ANY: "any", cv2.CAP_FFMPEG: "ffmpeg"}
                 cap = None
                 for backend in backends:
                     candidate = None
@@ -188,6 +195,34 @@ class OBSVirtualCamSource(WebcamSource):
 
 # ── camera discovery: (index, human-readable name) pairs ─────────────────
 
+# Known virtual-camera products whose drivers are notorious for breaking
+# DirectShow index capture (the user's machine had NDI x4 + LiveSwap +
+# ArxNova + LiveFaceSwap — DSHOW raised C++ exceptions for every index).
+# Used only to PRESELECT a real camera first; every device stays listed.
+VIRTUAL_MARKERS = ("ndi", "virtual", "obs ", "obs-", "obs camera", "liveswap",
+                   "arxnova", "livefaceswap", "snap camera", "vcam", "manycore",
+                   "e2esoft", "iriun", "droidcam", "morphcast camera")
+
+
+def is_virtual_camera(name: str) -> bool:
+    """Heuristic: True for software/webcam-hijacker devices, False for hardware."""
+    low = (name or "").lower()
+    return any(marker in low for marker in VIRTUAL_MARKERS)
+
+
+# index → backend name that actually delivered frames during verification
+_WORKING_BACKEND: dict[int, str] = {}
+
+
+def note_working_backend(index: int, backend_name: str) -> None:
+    _WORKING_BACKEND[index] = backend_name
+
+
+def working_backend_for(index: int) -> str | None:
+    """Backend name proven to work for this camera index, if we probed it."""
+    return _WORKING_BACKEND.get(index)
+
+
 def camera_backend() -> int:
     """OpenCV backend used for local camera indices.
 
@@ -201,6 +236,19 @@ def camera_backend() -> int:
     name = os.environ.get("MORPHCAST_CAMERA_BACKEND", default).strip().lower()
     return {"dshow": cv2.CAP_DSHOW, "msmf": cv2.CAP_MSMF,
             "any": cv2.CAP_ANY, "ffmpeg": cv2.CAP_FFMPEG}.get(name, cv2.CAP_ANY)
+
+
+_BACKEND_NAMES = None   # {cv2 backend id: human name}, built once
+
+
+def _backend_names() -> dict[int, str]:
+    global _BACKEND_NAMES
+    if _BACKEND_NAMES is None:
+        import cv2  # local import: optional dependency
+
+        _BACKEND_NAMES = {cv2.CAP_DSHOW: "dshow", cv2.CAP_MSMF: "msmf",
+                          cv2.CAP_ANY: "any", cv2.CAP_FFMPEG: "ffmpeg"}
+    return _BACKEND_NAMES
 
 
 def dshow_camera_names() -> list[str]:
@@ -253,6 +301,7 @@ def camera_opens(index: int, settle_s: float = 1.0) -> bool:
                 ok, _frame = cap.read()
                 if ok:
                     cap.release()
+                    note_working_backend(index, _backend_names().get(backend, str(backend)))
                     return True
                 time.sleep(0.04)
         except Exception:  # noqa: BLE001 — a broken driver must not break listing
