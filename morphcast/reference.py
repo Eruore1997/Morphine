@@ -50,7 +50,8 @@ def _imread(path: str) -> np.ndarray | None:
     import zlib
     from io import BytesIO
 
-    try:  # from PIL import Image  # optional
+    try:
+        from PIL import Image  # optional
 
         with Image.open(path) as im:
             return np.asarray(im.convert("RGB"))[..., ::-1].copy()
