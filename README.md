@@ -10,26 +10,26 @@ python -m morphcast            # opens the desktop window
 ```
 
 ```
-┌────────────┬──────────────────────────────┐
-│ SOURCE     │                              │
-│ webcam 0 ▾ │                              │
-│ MODEL      │        live preview          │
-│ rival-rt ▾ │                              │
-│ LOOK       │                              │
-│ neon ▾     │                              │
-│ REFERENCE  │                              │
-│ [Load…]    │                              │
-│ LIP SYNC   │                              │
-│ ☑ guard    │                              │
-│ MIC        │                              │
-│ usb ▾      │                              │
-│ LICENSE    │                              │
-│ 12d left   │                              │
-│ LATENCY    │                              │
-│ E2E 29ms   │                              │
-├────────────┴──────────────────────────────┤
+┌──────────┬──────────────────────────┐
+│ SOURCE   │                          │
+│ webcam 0 ▾ │                          │
+│ MODEL    │        live preview          │
+│ rival-rt ▾ │                          │
+│ LOOK     │                          │
+│ neon ▾     │                          │
+│ REFERENCE  │                          │
+│ [Load…]    │                          │
+│ LIP SYNC   │                          │
+│ ☑ guard    │                          │
+│ MIC        │                          │
+│ usb ▾      │                          │
+│ LICENSE    │                          │
+│ 12d left   │                          │
+│ LATENCY    │                          │
+│ E2E 29ms   │                          │
+├──────────┴──────────────────────────┤
 │ running · 32 fps · 960×540                │
-└───────────────────────────────────────────┘
+└───────────────────────────┘
 ```
 
 ## The model choice: Rival RT (default)
@@ -223,17 +223,19 @@ Linux/macOS installer and PowerShell has no `bash`.
 
 | OS | Command |
 | --- | --- |
-| Windows (PowerShell or CMD) | `.\setup.bat --with-gpu` |
+| Windows (PowerShell or CMD) | `.\setup.bat` (NVIDIA GPU auto-detected) |
 | Windows (Explorer) | double-click `setup.bat` |
 | Linux / macOS | `bash setup.sh --with-gpu` |
 
 That creates `.venv`, installs the core dependencies (numpy, PySide6,
-OpenCV, sounddevice, huggingface_hub), downloads the default `all` weight
+OpenCV, sounddevice, huggingface_hub), **detects your NVIDIA GPU and
+installs CUDA torch automatically** (no flag needed — `--no-gpu` skips it,
+`--with-gpu` forces it), downloads the default `all` weight
 tier — every model, ~120 GB (resumable; re-running setup.bat skips finished
 files) — **and bootstraps your license** (step 6/6: creates the issuer
 key on first run, mints a 10-year dev license and activates it — owner
-machines only; buyers paste a key from you instead). Flags: `--with-gpu`
-(CUDA torch), `--tier realtime` (~2.5 GB) or `--tier gguf` (~15 GB) for a
+machines only; buyers paste a key from you instead). Flags: `--no-gpu` /
+`--with-gpu`, `--tier realtime` (~2.5 GB) or `--tier gguf` (~15 GB) for a
 smaller bundle (both `--tier gguf` and `--tier=gguf` forms work),
 `--no-models` to skip downloads.
 
@@ -306,7 +308,7 @@ Measured numbers (Windows, Python 3.10):
 | Morphcast code (this zip) | < 1 MB | < 1 MB |
 | Python 3.10 + venv | ~25 MB | ~130 MB |
 | Core stack (PySide6 663 MB + OpenCV 165 MB + numpy + mic/license/misc) | ~200 MB | ~830 MB |
-| CUDA PyTorch (torch 2.6 cu124, `--with-gpu`) | 2.53 GB | ~5 GB |
+| CUDA PyTorch (torch 2.6 cu124, auto-installed when an NVIDIA GPU is detected) | 2.53 GB | ~5 GB |
 | diffusers / transformers / accelerate | ~5 MB | ~40 MB |
 | SD-Turbo fp16 (realtime tier) | 2.5 GB | 2.5 GB |
 | GGUF keyframe engines (Lucy Q4_K + Qwen Q4_K_M) | 14.9 GB | 14.9 GB |
