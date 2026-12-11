@@ -5,7 +5,10 @@ REM  Morphcast one-click installer (Windows)
 REM  Double-click this file, or run from PowerShell:  .\setup.bat
 REM
 REM    setup.bat                    core deps + ALL model tiers (full download)
-REM    setup.bat --with-gpu         also install CUDA torch (NVIDIA)
+REM                                 An NVIDIA GPU is detected automatically and
+REM                                 CUDA torch is installed with it.
+REM    setup.bat --with-gpu         force CUDA torch install (skip detection)
+REM    setup.bat --no-gpu           never install CUDA torch
 REM    setup.bat --tier realtime    only the realtime weights (~2.5 GB)
 REM    setup.bat --tier gguf        quantised Lucy/Qwen weights (~15 GB)
 REM    setup.bat --no-models        skip the model download step
@@ -36,12 +39,14 @@ if not exist "morphcast\__init__.py" (
 
 set TIER=all
 set WITH_GPU=0
+set NO_GPU=0
 set NO_MODELS=0
 set DEV_LICENSE=0
 :parse
 if "%~1"=="" goto parsed
 set "arg=%~1"
 if /I "%arg%"=="--with-gpu" set WITH_GPU=1
+if /I "%arg%"=="--no-gpu" set NO_GPU=1
 if /I "%arg%"=="--no-models" set NO_MODELS=1
 if /I "%arg%"=="--dev-license" set DEV_LICENSE=1
 if /I "%arg:~0,7%"=="--tier=" set "TIER=%arg:~7%"
@@ -85,7 +90,7 @@ if not defined PY (
     echo even when real Pythons are installed. Fix in one minute:
     echo.
     echo   1. Press Start, type:  manage app execution aliases   and open it
-       echo   2. Turn OFF the switches next to python.exe and python3.exe
+    echo   2. Turn OFF the switches next to python.exe and python3.exe
     echo   3. Run setup.bat again - it will find your real Python itself.
     echo.
   )
@@ -124,12 +129,33 @@ python -c "import numpy, cv2" || (
   exit /b 1
 )
 
-if "%WITH_GPU%"=="1" (
-  echo 4/6  installing CUDA torch ^(NVIDIA GPU^)
-  pip install torch --index-url https://download.pytorch.org/whl/cu124
-) else (
-  echo 4/6  skipping CUDA torch ^(re-run with --with-gpu for diffusion engines^)
+REM Without torch EVERY diffusion engine fails to load ("load failed:
+REM No module named torch") and the GPU sits at 0% - the classic
+REM "nothing loads" report. Detect the NVIDIA GPU via nvidia-smi and
+REM install the matching CUDA build automatically.
+echo 4/6  GPU check ^(CUDA torch for the diffusion engines^)
+set CUDA_TORCH=0
+set "GPU_INFO="
+if "%NO_GPU%"=="1" (
+  echo      skipped --no-gpu. Re-run with --with-gpu for diffusion engines.
+  goto gpu_done
 )
+if "%WITH_GPU%"=="1" set CUDA_TORCH=1
+if "%CUDA_TORCH%"=="0" nvidia-smi --query-gpu=name --format=csv,noheader >nul 2>nul && set CUDA_TORCH=1
+if "%CUDA_TORCH%"=="0" (
+  echo      no NVIDIA GPU detected - the Lightweight engine still runs on CPU.
+  echo      Have an NVIDIA card anyway? Install CUDA torch:  setup.bat --with-gpu
+  goto gpu_done
+)
+for /f "delims=" %%G in ('nvidia-smi --query-gpu=name^,memory.total --format^=csv^,noheader 2^>nul') do set "GPU_INFO=%%G"
+if not defined GPU_INFO set "GPU_INFO=NVIDIA GPU"
+echo      detected: %GPU_INFO%
+echo      installing CUDA torch - a ~2.5 GB download, one-time...
+pip install torch --index-url https://download.pytorch.org/whl/cu124
+python -c "import torch" 2>nul || echo      WARNING: torch is not importable yet - diffusion engines will fall back to the baseline until it installs cleanly. Re-run setup.bat to retry.
+echo      VRAM guide: 6-8 GB - StreamDiffusion realtime; 8-16 GB - Rival RT;
+echo                  12 GB+ - GGUF engines ^(tick Low VRAM for smaller cards^)
+:gpu_done
 
 echo 5/6  model weights ^(tier: %TIER% - ALL engines by default^)
 echo      tip: set MORPHCAST_HF_MIRROR_OWNER=yourname before this step to pull
@@ -167,8 +193,9 @@ if errorlevel 1 (
 :license_done
 
 echo.
-echo Done. Disk notes: this app folder (.venv + code) is about 1 GB without CUDA
-echo torch. Model weights do NOT live in this folder - they are cached in your
+echo Done. Disk notes: this app folder (.venv + code) is about 1 GB, plus ~2.5 GB
+echo CUDA torch when an NVIDIA GPU was detected. Model weights do NOT live in
+echo this folder - they are cached in your
 echo user profile, e.g.
 echo   C:\Users\YourName\.cache\huggingface\hub  ^(the status table above shows it^)
 echo The full 'all' tier is ~120 GB on disk across every engine. Interrupted
