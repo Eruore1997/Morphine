@@ -284,7 +284,7 @@ def main(argv: list[str] | None = None) -> int:
         print("\npick one with: --mic-device <index>   or   --mic \"<name fragment>\"")
         return 0
     if args.list_cameras:
-        from .capture import camera_devices
+        from .capture import camera_devices, is_virtual_camera
 
         devices = camera_devices()
         if not devices:
@@ -293,8 +293,14 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         print("cameras actively available on this machine:")
         for index, name in devices:
-            print(f"  [{index}] {name}")
-        print("\npick one with: --camera <index>   or in the GUI SOURCE panel")
+            tag = "  [virtual]" if is_virtual_camera(name) else ""
+            print(f"  [{index}] {name}{tag}")
+        physical = [f"--camera {i}" for i, n in devices if not is_virtual_camera(n)]
+        if physical:
+            print("\nhardware cameras (recommended): " + "  or  ".join(physical))
+        else:
+            print("\nonly virtual cameras answered — pick one with --camera <index>,")
+            print("or in the GUI SOURCE panel")
         return 0
     if args.list_looks:
         for look_id, look in looks_table().items():
