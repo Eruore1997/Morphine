@@ -15,7 +15,6 @@ Usage
   python scripts/download_models.py --tier gguf            # quantised Lucy+Qwen
   python scripts/download_models.py --tier keyframe        # full fp16 editors
   python scripts/download_models.py --tier all
-  python scripts/download_models.py --all                  # same as --tier all
   python scripts/download_models.py --for-engine rival-rt  # just what it needs
   python scripts/download_models.py --tier gguf --quant Q8_0
   python scripts/download_models.py --tier realtime --root ./models  # offline reuse
@@ -83,7 +82,7 @@ class Entry:
         return pat.format(quant=quant) if "{quant}" in pat else pat
 
 
-# ── the weight sources (repo ids verified Dec 2026) ──────────────────
+# ── the weight sources (repo ids verified Dec 2026) ────────────────────────
 ENTRIES: dict[str, Entry] = {
     # diffusers layout; fp16-variant subset only (engine passes variant="fp16")
     "sd-turbo": Entry(
@@ -136,7 +135,43 @@ ENGINE_TO_KEYS: dict[str, list[str]] = {
 }
 
 
-# ── status: what actually landed on disk? ──────────────────────────
+# ── person-segmentation model (NOT a Hugging Face repo) ───────────────
+# selfie_segmenter.tflite (~0.25 MB, Google's official MediaPipe host) powers
+# the person matte for EVERY engine — without it the app runs in clean
+# camera passthrough (background/scene swap off). Checked + fetched on
+# every setup/download run so the baseline works out of the box.
+def _seg_mod():
+    """morphcast.segmentation lazily; None when the package is not importable."""
+    try:
+        from morphcast import segmentation as seg
+
+        return seg
+    except ImportError:
+        return None
+
+
+def segmenter_state() -> dict:
+    """FOUND/MISSING + size + path for the segmentation model (no download)."""
+    seg = _seg_mod()
+    if seg is None:
+        return {"state": "UNKNOWN", "gb": 0.0, "path": None}
+    path = seg.locate_segmenter()
+    if path is None:
+        return {"state": "MISSING", "gb": 0.0, "path": None}
+    return {"state": "FOUND", "gb": path.stat().st_size / 1e9, "path": str(path)}
+
+
+def ensure_segmenter_weights() -> bool:
+    """Fetch the segmentation model when missing; True when present after."""
+    seg = _seg_mod()
+    if seg is None:
+        print("  segmentation model check skipped (morphcast package not importable)")
+        return False
+    path = seg.ensure_segmenter(progress=print)
+    return path is not None
+
+
+# ── status: what actually landed on disk? ──────────────────────────────────
 def hub_cache_dir() -> Path:
     """Mirror huggingface_hub's cache resolution without importing it.
 
@@ -229,12 +264,16 @@ def cmd_status(tier: str | None = None, for_engine: str | None = None,
             present_gb += st["gb"]
         else:
             missing.append(key)
+    seg = segmenter_state()
+    seg_state = seg["state"]
 
     if not quiet:
         print("== Morphcast model status ==")
         print(f"  weights location : {store}"
               + ("  (--root staging)" if root is not None else "  (Hugging Face cache)"))
         print(f"  weight source    : {describe_mirror()}")
+        seg_size = f"{seg['gb']:.2f} GB" if seg["gb"] > 0 else "—"
+        print(f"  {'person segmentation (selfie_segmenter)':<47}{seg_state:<10}{seg_size:>9}   tiny · every engine")
         print(f"{'  model':<47}{'state':<10}{'on disk':>9}   expected")
         for key, entry, st in rows:
             tier_tags = [t for t, ks in TIERS.items() if key in ks and t != "all"]
@@ -247,15 +286,16 @@ def cmd_status(tier: str | None = None, for_engine: str | None = None,
         print(f"\n  scope          : {len(keys)} model(s)"
               f"{' · tier ' + tier if tier else ''}"
               f"{' · engine ' + for_engine if for_engine else ''}")
-        print(f"  on disk now    : {present_gb:.2f} GB")
+        print(f"  on disk now    : {present_gb + seg['gb']:.2f} GB")
         print(f"  still to fetch : ~{max(expected_gb - present_gb, 0):.1f} GB"
               if missing else "  nothing left to fetch")
-        if missing:
+        if missing or seg_state == "MISSING":
             print("\n  get the missing ones (resumable, public, no API key):")
             print(f"    python scripts/download_models.py --tier {tier or 'realtime'}")
         print()
 
-    return 0 if not missing else 5
+    exit_missing = bool(missing) or seg_state == "MISSING"
+    return 0 if not exit_missing else 5
 
 
 def download(entry: Entry, quant: str | None, root: Path | None, dry: bool) -> None:
@@ -408,6 +448,12 @@ def main(argv: list[str] | None = None) -> int:
 
     for key in keys:                    # dedupe, keep order
         download(ENTRIES[key], args.quant, root, args.dry_run)
+    if not args.dry_run:
+        # the ~0.25 MB segmentation model powers background swap on EVERY engine
+        # (including the CPU baseline) — fetched last so a failed big download
+        # still leaves a working app
+        if ensure_segmenter_weights():
+            print("  person-segmentation model ready")
     print("\nall set — run:  python -m morphcast")
     return 0
 

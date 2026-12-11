@@ -319,7 +319,9 @@ def main(argv: list[str] | None = None) -> int:
         code = mod.cmd_status()
         if code != 0:
             print("[morphcast] missing weights only matter for the diffusion "
-                  "engines — the Lightweight baseline runs without any model")
+                  "engines — the Lightweight baseline runs without any heavy "
+                  "model. The small selfie_segmenter tflite adds background "
+                  "swap on top of it (setup.bat fetches it automatically).")
         return code
 
     # ── license gate: activation, status, audit export ───────────────────
