@@ -42,6 +42,9 @@ class QwenEditEngine(TransformEngine):
     kind = "all"
     supports_reference = True
     DEFAULT_MODEL = "Qwen/Qwen-Image-Edit-2509"
+    # quant file picked when GGUF is selected without an explicit path
+    GGUF_FAMILY = "Qwen-Image-Edit"
+    PREFERRED_GGUF_QUANT = "Q4_K_M"
 
     def __init__(self, model_id: str = "", quantization: str = "none", gguf_path: str = "",
                  low_vram: bool = False, width: int = 960, height: int = 540,
@@ -71,7 +74,7 @@ class QwenEditEngine(TransformEngine):
         self._lock = threading.Lock()
         self._fallback = LightweightEngine(width, height)
 
-    # ── loading ───────────────────────────────────────────────────────
+    # ── loading ───────────────────────────────────────────────────────────
     def load(self) -> None:
         import torch
 
@@ -79,7 +82,19 @@ class QwenEditEngine(TransformEngine):
         kwargs: dict = {}
         if self.quantization == "gguf":
             if not self.gguf_path:
-                raise ValueError("GGUF selected but no .gguf file given")
+                # auto-locate a downloaded GGUF in the Hugging Face cache —
+                # the GUI has no path box, so "GGUF + setup.bat downloaded the
+                # weights" must just work without a config file
+                from ..model_source import find_cached_gguf
+
+                found = find_cached_gguf(self.GGUF_FAMILY, self.PREFERRED_GGUF_QUANT)
+                if found is None:
+                    raise ValueError(
+                        "GGUF selected but no Qwen Edit .gguf file is on disk yet — "
+                        "run setup.bat (or: python scripts/download_models.py --tier gguf), "
+                        "or pass a file with --gguf-path / morphcast.json gguf_path")
+                self.gguf_path = str(found)
+                self.on_status(f"gguf file: {found.name} ({found.stat().st_size / 1e9:.1f} GB)")
             from diffusers import GGUFQuantizationConfig, QwenImageTransformer2DModel
 
             transformer = QwenImageTransformer2DModel.from_single_file(

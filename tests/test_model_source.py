@@ -2,11 +2,11 @@
 
 Covers:
   - model_source: env/json/cli precedence, same-name mapping, exact overrides,
-custom model_id passthrough
+    custom model_id passthrough
   - engines: every default model id resolves through the mirror; local paths
-pass through untouched
+    pass through untouched
   - download_models: ENTRIES map under an owner; mirror dry-run mentions the
-mirror source; --no-mirror forces official
+    mirror source; --no-mirror forces official
   - publish_models: staged-folder discovery, target naming, snapshot picker
 """
 
@@ -41,7 +41,7 @@ def write_json(tmp_path, data: dict) -> None:
     (tmp_path / "hf_mirror.json").write_text(json.dumps(data), encoding="utf-8")
 
 
-# ── model_source ──────────────────────────
+# ── model_source ──────────────────────────────────────────────────────
 
 def test_no_config_is_official(tmp_path):
     assert ms.mirror_repo_for("stabilityai/sd-turbo") is None
@@ -91,7 +91,7 @@ def test_cli_override_beats_everything(tmp_path, monkeypatch):
     assert ms.mirror_repo_for("stabilityai/sd-turbo") is None
 
 
-# ── engines ───────────────────────────
+# ── engines ───────────────────────────────────────────────────────────
 
 def test_engines_resolve_through_mirror(tmp_path, monkeypatch):
     monkeypatch.setenv("MORPHCAST_HF_MIRROR_OWNER", "dave")
@@ -126,7 +126,7 @@ def test_rival_rt_fluid_layer_resolves(tmp_path, monkeypatch):
     assert engine.model_id == "dave/sd-turbo"
 
 
-# ── download_models ────────────────
+# ── download_models ───────────────────────────────────────────────────
 
 def load_dl():
     path = ROOT / "scripts" / "download_models.py"
@@ -161,7 +161,7 @@ def test_downloader_no_mirror_forces_official(tmp_path, monkeypatch, capsys):
     assert "official Hugging Face repos" in capsys.readouterr().out
 
 
-# ── publish_models ───────────────
+# ── publish_models ────────────────────────────────────────────────────
 
 def load_pub():
     path = ROOT / "scripts" / "publish_models.py"
@@ -194,3 +194,50 @@ def test_publish_newest_snapshot_wins(tmp_path):
     time.sleep(0.02)
     (new / "b.bin").touch()
     assert pub.newest_snapshot(snaps) == new
+
+
+# ── GGUF auto-locate (find_cached_gguf) ───────────────────────────────
+
+def _mk_gguf(cache: Path, repo_dir: str, name: str, mb: int = 60) -> Path:
+    snap = cache / repo_dir / "snapshots" / "abc123"
+    snap.mkdir(parents=True, exist_ok=True)
+    f = snap / name
+    f.write_bytes(b"0" * (mb * 1_000_000))
+    return f
+
+
+def test_find_cached_gguf_prefers_requested_quant(monkeypatch, tmp_path):
+    monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path))
+    _mk_gguf(tmp_path, "models--QuantStack--Qwen-Image-Edit-2509-GGUF",
+             "Qwen-Image-Edit-2509-Q4_K_M.gguf")
+    want = _mk_gguf(tmp_path, "models--QuantStack--Qwen-Image-Edit-2509-GGUF",
+                    "Qwen-Image-Edit-2509-Q5_0.gguf", mb=80)
+    assert ms.find_cached_gguf("Qwen-Image-Edit", "Q5_0") == want
+
+
+def test_find_cached_gguf_falls_back_to_largest(monkeypatch, tmp_path):
+    monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path))
+    _mk_gguf(tmp_path, "models--befox--Lucy-Edit-Dev-GGUF",
+             "Lucy-Edit-Dev-Q4_K.gguf", mb=60)
+    big = _mk_gguf(tmp_path, "models--befox--Lucy-Edit-Dev-GGUF",
+                   "Lucy-Edit-Dev-Q5_0.gguf", mb=90)
+    assert ms.find_cached_gguf("Lucy-Edit", "Q8_0") == big
+
+
+def test_find_cached_gguf_none_when_nothing_cached(monkeypatch, tmp_path):
+    monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path))
+    assert ms.find_cached_gguf("Qwen-Image-Edit", "Q4_K_M") is None
+
+
+def test_find_cached_gguf_ignores_stubs_and_other_families(monkeypatch, tmp_path):
+    monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path))
+    _mk_gguf(tmp_path, "models--QuantStack--Qwen-Image-Edit-2509-GGUF",
+             "metadata.gguf", mb=1)                      # too small → ignored
+    _mk_gguf(tmp_path, "models--befox--Lucy-Edit-Dev-GGUF",
+             "Lucy-Edit-Dev-Q4_K.gguf")                  # different family
+    assert ms.find_cached_gguf("Qwen-Image-Edit", "Q4_K_M") is None
+
+
+def test_find_cached_gguf_missing_cache_dir(monkeypatch, tmp_path):
+    monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path / "does-not-exist"))
+    assert ms.find_cached_gguf("Lucy-Edit") is None
