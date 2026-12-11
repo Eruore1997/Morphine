@@ -1,4 +1,4 @@
-MORPHCAST v1.5 - QUICK START (Windows)
+MORPHCAST v1.6 - QUICK START (Windows)
 ======================================
 
 WHAT YOU NEED
@@ -68,9 +68,23 @@ WHERE MODELS LIVE
       python scripts\download_models.py --tier all
 
 WHICH BUILD AM I RUNNING?
-  * The window title shows it: "Morphcast v1.5.0". The console window
+  * The window title shows it: "Morphcast v1.6.0". The console window
     run.bat opens prints the same version line. Re-running setup.bat
     on an older install updates everything in place.
+
+WHAT'S NEW IN v1.6
+  * Two video panels side by side: "CAMERA - what the camera sees" on
+    the left, "OUTPUT - what OBS / Zoom receive" on the right. You can
+    now always see your real camera feed next to the transformed one.
+  * Camera opening is much more robust: if a device crashes DirectShow
+    (NDI webcam and some virtual drivers do), Morphcast automatically
+    retries with the MSMF/other backends instead of showing nothing.
+  * Cameras that return a few empty frames right after open (sensor
+    warm-up) no longer look "dead" - Morphcast waits for the first
+    real frame instead of quitting.
+  * If a camera truly gives no frames you get a big "NO CAMERA FRAMES"
+    message on the video panel with what to do - the app never silently
+    falls back to the synthetic demo again.
 
 CAMERAS IN THE SOURCE PANEL
   * The SOURCE list shows real device names, e.g. "0: Integrated Webcam",
@@ -79,3 +93,8 @@ CAMERAS IN THE SOURCE PANEL
     From a terminal you can list them without opening the GUI:
       run.bat --list-cameras
     Pick one from the command line with:  run.bat --camera 1
+  * A broken device (for example an NDI webcam driver that throws
+    errors) is skipped automatically - pick the first camera that shows
+    your room in the CAMERA panel.
+  * The "Synthetic demo" entry is only for testing without a camera;
+    you never need it for normal use.

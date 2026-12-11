@@ -74,6 +74,7 @@ class WebcamSource:
         self.height = height
         self.fps = fps
         self._cap = None
+        self.backend_name = "?"   # backend that actually opened the camera
 
     def _open(self):
         if self._cap is None:
@@ -83,39 +84,94 @@ class WebcamSource:
                 # DirectShow on Windows: opens faster than the MSMF default
                 # AND its device order matches the DirectShow names listed in
                 # the SOURCE panel, so "1: Logitech ..." really is index 1.
-                # Some devices/drivers only cooperate with another backend,
-                # so fall through DSHOW → MSMF → CAP_ANY before giving up.
+                # Broken drivers (NDI webcam, some virtual devices) can throw
+                # a C++ exception INSIDE OpenCV on open — the constructor may
+                # raise, or return a closed capture while poisoning DirectShow
+                # for the rest of the process. So every attempt is wrapped and
+                # we fall through DSHOW → MSMF → CAP_ANY before giving up.
                 backends = [camera_backend()]
                 for other in (cv2.CAP_DSHOW, cv2.CAP_MSMF, cv2.CAP_ANY):
                     if other not in backends:
                         backends.append(other)
+                names = {cv2.CAP_DSHOW: "dshow", cv2.CAP_MSMF: "msmf",
+                         cv2.CAP_ANY: "any", cv2.CAP_FFMPEG: "ffmpeg"}
                 cap = None
                 for backend in backends:
-                    candidate = cv2.VideoCapture(self.index, backend)
-                    candidate.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)
-                    candidate.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)
-                    candidate.set(cv2.CAP_PROP_FPS, self.fps)
-                    if candidate.isOpened():
+                    candidate = None
+                    try:
+                        candidate = cv2.VideoCapture(self.index, backend)
+                        candidate.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)
+                        candidate.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)
+                        candidate.set(cv2.CAP_PROP_FPS, self.fps)
+                    except Exception as exc:  # noqa: BLE001 — driver crash, try next backend
+                        print(f"[morphcast] camera {self.index}: backend "
+                              f"{names.get(backend, backend)} raised {exc} — trying next", flush=True)
+                        candidate = None
+                    if candidate is not None and candidate.isOpened():
                         cap = candidate
+                        self.backend_name = names.get(backend, str(backend))
                         break
-                    candidate.release()
+                    if candidate is not None:
+                        candidate.release()
                 if cap is None:
                     # nothing opened — hand back a closed capture on the
                     # primary backend so the frame loop reports the failure
                     # cleanly instead of crashing
                     cap = cv2.VideoCapture(self.index, backends[0])
+                    self.backend_name = names.get(backends[0], str(backends[0]))
                 self._cap = cap
             else:
                 self._cap = cv2.VideoCapture(self.index)
+                self.backend_name = "url"
         return self._cap
 
     def frames(self) -> Iterator[Frame]:
+        """Frame iterator that survives camera warm-up instead of dying.
+
+        Nearly every Windows camera returns a handful of empty `read()`s
+        right after open (sensor/DirectShow settle time). The old loop
+        `if not ok: break` quit on the FIRST empty frame, so real cameras
+        looked dead and the app fell back to the synthetic demo. We now
+        retry for a few seconds and raise a clear, device-specific error
+        only if the camera truly never delivers.
+        """
         cap = self._open()
+        label = self.describe()
+        if not cap.isOpened():
+            raise RuntimeError(
+                f"could not open {label} — no device at that index, or another "
+                "app holds it (Zoom / OBS / Teams / NDI)")
+        blank_since: float | None = None
+        blank_budget_s = 6.0
+        last_err = ""
         while True:
-            ok, bgr = cap.read()
-            if not ok:
-                break
-            yield Frame(image=bgr, meta={"ts": time.time()})
+            ok, bgr = False, None
+            try:
+                ok, bgr = cap.read()
+            except Exception as exc:  # noqa: BLE001 — a dead capture retries until the budget runs out
+                ok, last_err = False, str(exc)
+            if ok:
+                blank_since = None
+                yield Frame(image=bgr, meta={"ts": time.time()})
+                continue
+            now = time.time()
+            if blank_since is None:
+                blank_since = now
+            elif now - blank_since > blank_budget_s:
+                detail = f" (last error: {last_err})" if last_err else ""
+                raise RuntimeError(
+                    f"{label} delivered no frames in {blank_budget_s:.0f}s "
+                    f"({self.backend_name} backend){detail} — close other apps "
+                    "using it (Zoom / OBS / Teams / NDI), or pick another camera")
+            time.sleep(0.04)
+
+    def describe(self) -> str:
+        """Human label for error messages: camera index + device name when known."""
+        if not isinstance(self.index, int):
+            return f"source {self.index}"
+        names = dshow_camera_names()
+        name = names[self.index] if 0 <= self.index < len(names) else ""
+        return f"camera {self.index}" + (f" ({name})" if name else "")
 
     def close(self) -> None:
         if self._cap is not None:
@@ -130,7 +186,7 @@ class OBSVirtualCamSource(WebcamSource):
         super().__init__(index=index, **kwargs)
 
 
-# ── camera discovery: (index, human-readable name) pairs ─────────────
+# ── camera discovery: (index, human-readable name) pairs ─────────────────
 
 def camera_backend() -> int:
     """OpenCV backend used for local camera indices.
@@ -163,19 +219,46 @@ def dshow_camera_names() -> list[str]:
         return []
 
 
-def camera_opens(index: int) -> bool:
-    """True when OpenCV can actually grab one frame from a camera index."""
+def camera_opens(index: int, settle_s: float = 1.0) -> bool:
+    """True when OpenCV can actually grab one frame from a camera index.
+
+    Two things the single-shot version got wrong on real machines:
+    1. A single backend attempt — a driver that crashes DirectShow (NDI
+       webcam is a known offender) made EVERY probe fail, so verified
+       cameras vanished from the list and the app fell back to indices.
+       We now try DSHOW → MSMF → CAP_ANY per device.
+    2. A single `read()` right after open — most cameras return a few
+       empty frames while the sensor settles, which read as "camera
+       broken". We now retry reads for up to `settle_s` seconds.
+    """
     try:
         import cv2  # local import: optional dependency
     except ImportError:
         return False
-    try:
-        cap = cv2.VideoCapture(index, camera_backend())
-        ok = cap.isOpened() and bool(cap.read()[0])
+    backends = [camera_backend()]
+    for other in (cv2.CAP_DSHOW, cv2.CAP_MSMF, cv2.CAP_ANY):
+        if other not in backends:
+            backends.append(other)
+    for backend in backends:
+        try:
+            cap = cv2.VideoCapture(index, backend)
+        except Exception:  # noqa: BLE001 — driver crash inside OpenCV: next backend
+            continue
+        if not cap.isOpened():
+            cap.release()
+            continue
+        try:
+            deadline = time.time() + settle_s
+            while time.time() < deadline:
+                ok, _frame = cap.read()
+                if ok:
+                    cap.release()
+                    return True
+                time.sleep(0.04)
+        except Exception:  # noqa: BLE001 — a broken driver must not break listing
+            pass
         cap.release()
-        return ok
-    except Exception:  # noqa: BLE001 — a broken driver must not break listing
-        return False
+    return False
 
 
 def camera_devices(max_probe: int = 4, max_listed: int = 10) -> list[tuple[int, str]]:
