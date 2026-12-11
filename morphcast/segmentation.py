@@ -1,14 +1,110 @@
 """Person matte provider — used when an engine should only touch the person.
 
-MediaPipe selfie segmentation when installed; otherwise a soft centre mask.
-Lazily imported so the desktop app runs without mediapipe.
+MediaPipe selfie segmentation when the model is on disk; otherwise a clean
+FULL-FRAME passthrough — never a fake shape.
+
+Why the passthrough matters (v1.7 field report): the old fallback painted a
+synthetic head+body ellipse over the real camera feed whenever
+selfie_segmenter.tflite was missing, so users saw "that synthetic shape"
+wrapped around their own camera picture. The matte now carries a
+``matte_source`` marker in ``Frame.meta``:
+
+  * ``"mediapipe"``   — real segmentation, background/scene swap is safe
+  * ``"passthrough"`` — no segmentation available: engines must leave the
+    camera image alone (colour grades only) and the lip guard must not
+    derive face geometry from the matte.
+
+The segmentation model itself (~0.25 MB, Google's official MediaPipe host) is
+located in several standard places and auto-downloaded once on first use, so
+``python -m morphcast`` gains real background swap without any manual step.
 """
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
+
 import numpy as np
 
 from .stages import Frame
+
+SEG_MODEL_FILENAME = "selfie_segmenter.tflite"
+SEG_MODEL_URL = ("https://storage.googleapis.com/mediapipe-models/"
+                 "image_segmenter/selfie_segmenter/float16/latest/"
+                 "selfie_segmenter.tflite")
+SEG_MODEL_MIN_BYTES = 100_000           # the real model is ~0.25 MB; smaller = error page
+
+#: Frame.meta key marking where the matte came from ("mediapipe" | "passthrough")
+MATTE_SOURCE = "matte_source"
+
+
+# ── model discovery + one-time auto-download ─────────────────────────────
+
+def _candidate_paths() -> list[Path]:
+    """Every place selfie_segmenter.tflite may live, most specific first."""
+    candidates: list[Path] = []
+    env = os.environ.get("MORPHCAST_SEG_MODEL", "").strip()
+    if env:
+        candidates.append(Path(env))
+    here = Path(__file__).resolve().parent
+    candidates += [
+        here / SEG_MODEL_FILENAME,                    # inside the package
+        here.parent / SEG_MODEL_FILENAME,             # project root (dev checkouts)
+        here.parent / "models" / SEG_MODEL_FILENAME,  # staged offline installs
+        Path.home() / ".morphcast" / "models" / SEG_MODEL_FILENAME,
+    ]
+    return candidates
+
+
+def locate_segmenter() -> Path | None:
+    """An existing, plausibly complete model file, or None."""
+    for path in _candidate_paths():
+        try:
+            if path.is_file() and path.stat().st_size >= SEG_MODEL_MIN_BYTES:
+                return path
+        except OSError:            # unreadable home dir / broken symlink
+            continue
+    return None
+
+
+def ensure_segmenter(progress=print) -> Path | None:
+    """Find the segmentation model, downloading it once when missing.
+
+    Returns the path on success, None when offline/blocked — callers then run
+    in clean passthrough mode instead of faking a matte. Never raises.
+    """
+    found = locate_segmenter()
+    if found is not None:
+        return found
+    target = Path.home() / ".morphcast" / "models" / SEG_MODEL_FILENAME
+    try:
+        if target.exists() and target.stat().st_size < SEG_MODEL_MIN_BYTES:
+            target.unlink()        # partial file from a killed download
+        import urllib.request
+
+        target.parent.mkdir(parents=True, exist_ok=True)
+        progress(f"[morphcast] downloading person-segmentation model "
+                 f"({SEG_MODEL_FILENAME}, ~0.25 MB) → {target}")
+        tmp = target.with_suffix(".part")
+        req = urllib.request.Request(SEG_MODEL_URL,
+                                     headers={"User-Agent": "morphcast"})
+        with urllib.request.urlopen(req, timeout=60) as resp, \
+                open(tmp, "wb") as fh:
+            while True:
+                chunk = resp.read(1 << 20)
+                if not chunk:
+                    break
+                fh.write(chunk)
+        if tmp.stat().st_size < SEG_MODEL_MIN_BYTES:
+            raise RuntimeError("downloaded file is too small to be the model")
+        tmp.replace(target)
+        progress("[morphcast] segmentation model ready — background swap enabled")
+        return target
+    except Exception as exc:  # noqa: BLE001 — a missing model must never crash the app
+        progress(f"[morphcast] segmentation model unavailable ({exc}) — "
+                 "running clean camera passthrough (background swap off); "
+                 "re-run setup.bat to retry")
+        return None
 
 
 class PersonMatte:
@@ -17,15 +113,29 @@ class PersonMatte:
         self.height = height
         self._segmenter = None
         self._failed = False
+        self._download_tried = False
+
+    def _model_file(self) -> str | None:
+        """Model path from disk, downloading once when missing; None if impossible."""
+        path = locate_segmenter()
+        if path is not None:
+            return str(path)
+        if not self._download_tried:
+            self._download_tried = True
+            path = ensure_segmenter(progress=print)
+            if path is not None:
+                return str(path)
+        return None
 
     def _load(self):
         if self._segmenter is None and not self._failed:
             try:
-                import os
-
                 import mediapipe as mp
 
-                model_path = os.environ.get("MORPHCAST_SEG_MODEL", "selfie_segmenter.tflite")
+                model_path = self._model_file()
+                if model_path is None:
+                    self._failed = True
+                    return None
                 self._segmenter = mp.tasks.vision.ImageSegmenter.create_from_options(
                     mp.tasks.vision.ImageSegmenterOptions(
                         base_options=mp.tasks.BaseOptions(model_asset_path=model_path),
@@ -33,64 +143,57 @@ class PersonMatte:
                         output_confidence_masks=True,
                     )
                 )
-            except Exception:
+            except Exception:  # noqa: BLE001 — no mediapipe / bad install → passthrough
                 self._failed = True
         return self._segmenter
 
     def __call__(self, frame: Frame, timestamp_ms: int) -> Frame:
         h, w = frame.image.shape[:2]
-        try:
-            matte = self._compute(frame, timestamp_ms, h, w)
-        except Exception:
-            # the matte must NEVER kill the frame loop (camera preview, lip
-            # guard): fall back to whatever we already have, then to the
-            # soft centre mask, then to a full matte
-            matte = frame.matte
-            if matte is None:
-                try:
-                    matte = self._fallback(h, w)
-                except Exception:
-                    matte = np.ones((h, w), np.float32)
-        return Frame(image=frame.image, matte=matte, meta=frame.meta)
-
-    def _compute(self, frame: Frame, timestamp_ms: int, h: int, w: int) -> np.ndarray:
         matte = frame.matte
-        seg = self._load()
-        if seg is not None:
-            try:
-                import mediapipe as mp
+        source = "passthrough"
+        try:
+            seg = self._load()
+            if seg is not None:
+                try:
+                    import mediapipe as mp
 
-                mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=frame.image[..., ::-1])
-                result = seg.segment_for_video(mp_image, timestamp_ms)
-                if result.confidence_masks:
-                    m = result.confidence_masks[0].numpy()  # HxW float
-                    if m.shape != (h, w):
-                        yi = (np.linspace(0, m.shape[0] - 1, h)).astype(int)
-                        xi = (np.linspace(0, m.shape[1] - 1, w)).astype(int)
-                        m = m[yi][:, xi]
-                    matte = m.astype(np.float32)
-            except Exception:
-                matte = matte if matte is not None else self._fallback(h, w)
-        elif matte is None:
-            matte = self._fallback(h, w)
-        return matte
+                    mp_image = mp.Image(image_format=mp.ImageFormat.SRGB,
+                                        data=frame.image[..., ::-1])
+                    result = seg.segment_for_video(mp_image, timestamp_ms)
+                    if result.confidence_masks:
+                        m = result.confidence_masks[0].numpy()  # HxW float
+                        matte = self._fit_matte(m, h, w)
+                        source = "mediapipe"
+                except Exception:  # noqa: BLE001 — one bad inference never kills the loop
+                    pass
+            elif matte is None:
+                matte = self._fallback(h, w)
+                source = "passthrough"
+            else:
+                source = "passthrough"
+        except Exception:  # noqa: BLE001 — the matte must NEVER kill the frame loop
+            if matte is None:
+                matte = np.ones((h, w), np.float32)
+            source = "passthrough"
+        return Frame(image=frame.image, matte=matte,
+                     meta={**frame.meta, MATTE_SOURCE: source})
+
+    @staticmethod
+    def _fit_matte(m: np.ndarray, h: int, w: int) -> np.ndarray:
+        if m.shape == (h, w):
+            return m.astype(np.float32)
+        yi = (np.linspace(0, m.shape[0] - 1, h)).astype(int)
+        xi = (np.linspace(0, m.shape[1] - 1, w)).astype(int)
+        return m[yi][:, xi].astype(np.float32)
 
     @staticmethod
     def _fallback(h: int, w: int) -> np.ndarray:
-        yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
-        head = ((xx - w / 2) / (w * 0.12)) ** 2 + ((yy - h * 0.32) / (h * 0.16)) ** 2 <= 1.0
-        body = ((xx - w / 2) / (w * 0.30)) ** 2 + ((yy - h * 0.85) / (h * 0.42)) ** 2 <= 1.0
-        m = (head | body).astype(np.float32)
-        # soften the edge
-        k = 9
-        kernel = np.ones((k, k), np.float32) / (k * k)
-        from numpy.lib.stride_tricks import sliding_window_view
+        """No segmentation available → FULL-FRAME passthrough matte.
 
-        padded = np.pad(m, k // 2, mode="edge")
-        # windows are (h, w, k, k); contract BOTH window axes with BOTH
-        # kernel axes. The old `windows.dot(kernel.reshape(-1))` tried to
-        # contract the last axis (k) against a flat (k*k,) vector and raised
-        # "shapes (h, w, 9, 9) and (81,) not aligned" on every single frame.
-        windows = sliding_window_view(padded, (k, k))[:h, :w]
-        m = np.tensordot(windows, kernel, axes=([2, 3], [0, 1]))
-        return np.clip(m, 0, 1)
+        This deliberately replaces the old synthetic head+body ellipse: a fake
+        shape composited over the real camera picture was reported as "that
+        synthetic shape around my display". A full matte makes every engine
+        keep the camera image intact (engines check ``Frame.meta[MATTE_SOURCE]``
+        and skip background compositing for it).
+        """
+        return np.ones((h, w), np.float32)
