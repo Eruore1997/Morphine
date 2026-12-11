@@ -156,7 +156,7 @@ class PreviewLabel(_LabelBase):
         super().__init__("press Start")
         self.setObjectName("preview")
         self.setAlignment(Qt.AlignCenter)
-        self.setMinimumSize(480, 300)
+        self.setMinimumSize(360, 240)
 
     def mouseDoubleClickEvent(self, event) -> None:  # noqa: N802
         window = self.window()
@@ -242,7 +242,9 @@ class PreviewWindow(_WindowBase):
 
 
 class Worker(_WorkerBase):
-    frameReady = _SignalBase(object)          # np.ndarray (BGR)
+    frameReady = _SignalBase(object)          # np.ndarray (BGR) — transformed OUTPUT
+    rawFrameReady = _SignalBase(object)       # np.ndarray (BGR) — raw CAMERA input
+    sourceError = _SignalBase(str)            # source died → big visible error, never silent
     statsChanged = _SignalBase(str)
     latencyChanged = _SignalBase(str)         # one-line latency calculator summary
     micStatsChanged = _SignalBase(str)
@@ -282,6 +284,8 @@ class Worker(_WorkerBase):
         self.reference_path = ""
         self.audio = None                 # AudioLipSync (mic of the user's choice)
         self._pending_frame = None        # first frame of a live source swap
+        self._source_label = "synthetic"  # human label of the active source (error messages)
+        self._matte_warned = False
         if cfg.lip_sync:
             from .lipsync import LipSyncGuard
 
@@ -289,10 +293,29 @@ class Worker(_WorkerBase):
                                       preserve_eyes=cfg.preserve_eyes, enabled=True)
 
     # ── slots (run in the worker thread) ──────────────────────────────────
+    def _camera_label(self, source_id: str) -> str:
+        """'camera 1 (Logitech C270)' — names come from DirectShow, no probing."""
+        if source_id == "synthetic" or ":" not in source_id:
+            return "synthetic demo"
+        try:
+            index = int(source_id.split(":")[1])
+        except ValueError:
+            return source_id
+        try:
+            from .capture import dshow_camera_names
+
+            names = dshow_camera_names()
+            name = names[index] if 0 <= index < len(names) else ""
+        except Exception:  # noqa: BLE001 — a label must never break the loop
+            name = ""
+        return f"camera {index}" + (f" ({name})" if name else "")
+
     def on_start(self, source_id: str) -> None:
         if self.running:
             return
         self.running = True
+        self._source_label = self._camera_label(source_id)
+        self._matte_warned = False
         self._source = self._make_source(source_id)
         self._frames_iter = self._source.frames()
         if self.engine is None:
@@ -321,12 +344,15 @@ class Worker(_WorkerBase):
             frames = source.frames()
             first = next(frames)          # opens the webcam / pulls one frame
         except StopIteration:
-            self.statusChanged.emit(
-                "that camera did not deliver frames — keeping the previous source "
-                "(is another app using it?)")
+            msg = (f"{self._camera_label(source_id)} did not deliver frames — keeping the "
+                   "previous source (is another app using it?)")
+            self.statusChanged.emit(msg)
+            self.sourceError.emit(msg)
             return
         except Exception as exc:  # noqa: BLE001
-            self.statusChanged.emit(f"could not open source: {exc}")
+            msg = f"could not open {self._camera_label(source_id)}: {exc}"
+            self.statusChanged.emit(msg)
+            self.sourceError.emit(msg)
             return
         old = getattr(self, "_source", None)
         self._source, self._frames_iter = source, frames
@@ -349,7 +375,6 @@ class Worker(_WorkerBase):
             self.output.close()
             self.output = None
         self.statusChanged.emit("stopped")
-
     def on_load(self, engine_id: str, quantization: str, low_vram: bool, model_id: str) -> None:
         try:
             self.statusChanged.emit(f"loading {ENGINE_INFO[engine_id].label}…")
@@ -462,15 +487,26 @@ class Worker(_WorkerBase):
             else:
                 frame = next(self._frames_iter)
         except (StopIteration, Exception) as exc:  # noqa: BLE001
-            self.statusChanged.emit(f"source stopped: {exc}")
             self.running = False
             if self._timer is not None:
                 self._timer.stop()
+            if isinstance(exc, StopIteration):
+                reason = (f"{self._source_label} delivered no frames — the device is "
+                          "busy or unavailable")
+            else:
+                reason = f"{self._source_label}: {str(exc) or exc.__class__.__name__}"
+            # make it IMPOSSIBLE to miss: big text on the video panel, not just
+            # the status bar. No silent fall-back to the synthetic demo.
+            self.sourceError.emit(reason)
+            self.statusChanged.emit(f"source stopped — {reason}")
             return
         capture_ms = (time.perf_counter() - t_grab) * 1000.0
         ts = frame.meta.get("ts")
         monitor.note_camera_input(capture_ms,
                                   (time.time() - ts) * 1000.0 if ts else None)
+        # raw camera feed — shown side-by-side with the output so the user
+        # always sees what the camera sees, whatever the transform does
+        self.rawFrameReady.emit(frame.image)
         if self.audio is not None:
             monitor.note_audio_input(age_ms=self.audio.audio_age_ms,
                                      buffer_ms=self.audio.buffered_ms)
@@ -562,8 +598,9 @@ class MainWindow(_WindowBase):  # noqa: F821 — _WindowBase is QMainWindow when
         self.selftest = selftest
         self.setWindowTitle(f"Morphcast v{APP_VERSION}")
         self.setMinimumSize(900, 560)
-        self.resize(1120, 780)
+        self.resize(1240, 780)
         self._last_frame = None   # last rendered frame, repainted on resize
+        self._last_input = None   # last raw camera frame, repainted on resize
         self.preview_win = None   # pop-out preview window (PreviewWindow)
 
         # license gate — the whole app locks when no live license is present
@@ -606,12 +643,14 @@ class MainWindow(_WindowBase):  # noqa: F821 — _WindowBase is QMainWindow when
         if devices:
             print("[morphcast] cameras on this machine: "
                   + "  ·  ".join(f"{i}: {n}" for i, n in devices), flush=True)
-            if not selftest:
-                # the app's point is webcam in → transformed out: preselect the
-                # configured camera, else the first one that delivers frames.
-                # (The selftest stays on Synthetic — CI machines have no camera.)
-                prefer = self.source_combo.findData(f"cam:{self.cfg.camera_index}")
-                self.source_combo.setCurrentIndex(prefer if prefer > 0 else 1)
+        if not selftest and self.source_combo.count() > 1:
+            # the app's point is webcam in → transformed out: preselect the
+            # configured camera, else the first entry. Only CI selftests stay
+            # on Synthetic (CI machines have no camera). If the preselected
+            # camera then fails, the user sees the NO CAMERA FRAMES panel —
+            # the synthetic demo is never silently chosen for them.
+            prefer = self.source_combo.findData(f"cam:{self.cfg.camera_index}")
+            self.source_combo.setCurrentIndex(prefer if prefer > 0 else 1)
 
         left.addWidget(section("MODEL"))
         self.model_combo = QComboBox()
@@ -745,9 +784,34 @@ class MainWindow(_WindowBase):  # noqa: F821 — _WindowBase is QMainWindow when
         scroll.setFixedWidth(324)
         layout.addWidget(scroll)
 
-        # ── preview ───────────────────────────────────────────────────────
+        # ── preview: CAMERA (input) | OUTPUT (transformed), side by side ──
+        # seeing what the camera sees next to the result is how you tell a
+        # broken capture apart from a heavy engine still warming up
+        videos = QWidget()
+        vrow = QHBoxLayout(videos)
+        vrow.setContentsMargins(0, 0, 0, 0)
+        vrow.setSpacing(12)
+
+        in_col = QVBoxLayout()
+        in_col.setSpacing(4)
+        in_cap = QLabel("CAMERA — what the camera sees")
+        in_cap.setObjectName("section")
+        self.input_preview = PreviewLabel()
+        self.input_preview.setText("no camera signal")
+        in_col.addWidget(in_cap)
+        in_col.addWidget(self.input_preview, stretch=1)
+
+        out_col = QVBoxLayout()
+        out_col.setSpacing(4)
+        out_cap = QLabel("OUTPUT — what OBS / Zoom receive")
+        out_cap.setObjectName("section")
         self.preview = PreviewLabel()
-        layout.addWidget(self.preview, stretch=1)
+        out_col.addWidget(out_cap)
+        out_col.addWidget(self.preview, stretch=1)
+
+        vrow.addLayout(in_col, stretch=1)
+        vrow.addLayout(out_col, stretch=1)
+        layout.addWidget(videos, stretch=1)
 
         self.setCentralWidget(root)
 
@@ -803,6 +867,8 @@ class MainWindow(_WindowBase):  # noqa: F821 — _WindowBase is QMainWindow when
         self.worker.latencyChanged.connect(self.latency_label.setText)
 
         self.worker.frameReady.connect(self._show_frame)
+        self.worker.rawFrameReady.connect(self._show_input_frame)
+        self.worker.sourceError.connect(self._show_source_error)
         self.worker.statusChanged.connect(self.status_label.setText)
         self.worker.statsChanged.connect(self.fps_label.setText)
         self.worker.loadRequested.connect(self.worker.on_load)
@@ -840,7 +906,7 @@ class MainWindow(_WindowBase):  # noqa: F821 — _WindowBase is QMainWindow when
             QTimer.singleShot(1900, lambda: self.model_combo.setCurrentIndex(2))
             QTimer.singleShot(2600, self._selftest_finish)
 
-    # ── actions ───────────────────────────────────────────────────────
+    # ── actions ───────────────────────────────────────────────────────────
     def _request_load(self) -> None:
         engine_id = self.model_combo.currentData()
         self.load_btn.setEnabled(False)
@@ -873,6 +939,7 @@ class MainWindow(_WindowBase):  # noqa: F821 — _WindowBase is QMainWindow when
             self.start_btn.style().unpolish(self.start_btn)
             self.start_btn.style().polish(self.start_btn)
             self.preview.setText("")
+            self.input_preview.setText("")
         else:
             self.worker.stopRequested.emit()
             self.start_btn.setText("Start")
@@ -931,7 +998,7 @@ class MainWindow(_WindowBase):  # noqa: F821 — _WindowBase is QMainWindow when
         if self.preview_win is not None:   # keep the pop-out's button in sync
             self.preview_win.set_vcam_active(target == "virtualcam")
 
-    # ── reference image ──────────────────────────────────────────────
+    # ── reference image ──────────────────────────────────────────────────
     def _pick_reference(self) -> None:
         from PySide6.QtWidgets import QFileDialog
 
@@ -957,11 +1024,11 @@ class MainWindow(_WindowBase):  # noqa: F821 — _WindowBase is QMainWindow when
         self.ref_thumb.setPixmap(pixmap.scaledToWidth(260, Qt.SmoothTransformation))
         self.ref_clear.setEnabled(True)
 
-    # ── lip sync ─────────────────────────────────────────────────────
+    # ── lip sync ─────────────────────────────────────────────────────────
     def _toggle_lipsync(self, enabled: bool) -> None:
         self.worker.lipSyncChanged.emit(enabled)
 
-    # ── microphone (audio-driven lip sync) ───────────────────────────
+    # ── microphone (audio-driven lip sync) ───────────────────────────────
     def _populate_mics(self) -> None:
         """Enumerate every input device; degrade gracefully without sounddevice."""
         self.mic_combo.blockSignals(True)
@@ -1005,7 +1072,7 @@ class MainWindow(_WindowBase):  # noqa: F821 — _WindowBase is QMainWindow when
         if selector is not None:
             self.worker.micChanged.emit(str(selector))
 
-    # ── license (time lock + one-device binding) ───────────────────
+    # ── license (time lock + one-device binding) ───────────────────────
     def _activate_license(self) -> None:
         key = self.license_input.toPlainText().strip()
         if not key:
@@ -1055,7 +1122,7 @@ class MainWindow(_WindowBase):  # noqa: F821 — _WindowBase is QMainWindow when
         QApplication.clipboard().setText(self._license_status.device_id)
         self.status_label.setText("device id copied — send it to the issuer for a bound key")
 
-    # ── latency calculator ────────────────────────────────────────────
+    # ── latency calculator ──────────────────────────────────────────────
     def _save_latency_report(self) -> None:
         from PySide6.QtWidgets import QFileDialog
 
@@ -1067,18 +1134,46 @@ class MainWindow(_WindowBase):  # noqa: F821 — _WindowBase is QMainWindow when
         self.worker._report_path = path   # consumed inside the worker's next tick
         self.status_label.setText("saving latency report…")
 
-    # ── preview ───────────────────────────────────────────────────────────
+    # ── preview ───────────────────────────────────────────────────────
     def _show_frame(self, image: np.ndarray) -> None:
         self._last_frame = image
         if self.preview_win is not None:            # video lives in the pop-out
             self.preview_win.update_frame(image)
             return
+        self._blit(self.preview, image)
+
+    def _show_input_frame(self, image: np.ndarray) -> None:
+        """Raw camera feed for the side-by-side CAMERA panel (always live)."""
+        self._last_input = image
+        self._blit(self.input_preview, image)
+
+    @staticmethod
+    def _blit(label, image: np.ndarray) -> None:
         rgb = np.ascontiguousarray(image[..., ::-1])
         h, w = rgb.shape[:2]
         qimg = QImage(rgb.data, w, h, 3 * w, QImage.Format.Format_RGB888)
-        self.preview.setPixmap(QPixmap.fromImage(qimg).scaled(
-            self.preview.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation
+        label.setPixmap(QPixmap.fromImage(qimg).scaled(
+            label.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation
         ))
+
+    def _show_source_error(self, msg: str) -> None:
+        """A source died — put the reason ON the video panels, never silently.
+
+        The Start button flips back to 'Start' so one click retries; the
+        synthetic demo is NOT auto-selected (that is how 'synthetic output'
+        kept appearing when the real camera was meant to be used).
+        """
+        self.preview.setText(
+            "NO CAMERA FRAMES\n\n" + msg + "\n\n"
+            "Close apps that may hold the camera (Zoom / OBS / Teams / NDI),\n"
+            "pick another device in SOURCE, then press Start.")
+        self.input_preview.setText("no signal")
+        self.start_btn.setText("Start")
+        self.start_btn.setObjectName("")
+        self.start_btn.style().unpolish(self.start_btn)
+        self.start_btn.style().polish(self.start_btn)
+        if self.preview_win is not None:
+            self.preview_win.video.setText("waiting for frames…")
 
     # ── pop-out preview + virtual camera ──────────────────────────────
     def _toggle_popout(self) -> None:
@@ -1129,7 +1224,7 @@ class MainWindow(_WindowBase):  # noqa: F821 — _WindowBase is QMainWindow when
         else:
             self.status_label.setText("virtual camera stopped")
 
-    # ── Morphcast's own virtual camera driver (no OBS needed) ─────────
+    # ── Morphcast's own virtual camera driver (no OBS needed) ─────────────
     def _refresh_vcam_status(self) -> None:
         try:
             status = vcam_status()
@@ -1176,6 +1271,8 @@ class MainWindow(_WindowBase):  # noqa: F821 — _WindowBase is QMainWindow when
         super().resizeEvent(event)
         if self._last_frame is not None:
             self._show_frame(self._last_frame)   # video follows the window size instantly
+        if self._last_input is not None:
+            self._blit(self.input_preview, self._last_input)
 
     def _toggle_fullscreen(self) -> None:
         if self.isFullScreen():
