@@ -10,26 +10,26 @@ python -m morphcast            # opens the desktop window
 ```
 
 ```
-┌──────────┬──────────────────────────┐
-│ SOURCE   │                          │
-│ webcam 0 ▾ │                          │
-│ MODEL    │        live preview          │
-│ rival-rt ▾ │                          │
-│ LOOK     │                          │
-│ neon ▾     │                          │
-│ REFERENCE  │                          │
-│ [Load…]    │                          │
-│ LIP SYNC   │                          │
-│ ☑ guard    │                          │
-│ MIC        │                          │
-│ usb ▾      │                          │
-│ LICENSE    │                          │
-│ 12d left   │                          │
-│ LATENCY    │                          │
-│ E2E 29ms   │                          │
-├──────────┴──────────────────────────┤
+┌────────────┬──────────────────────────────┐
+│ SOURCE     │                              │
+│ webcam 0 ▾ │                              │
+│ MODEL      │        live preview          │
+│ rival-rt ▾ │                              │
+│ LOOK       │                              │
+│ neon ▾     │                              │
+│ REFERENCE  │                              │
+│ [Load…]    │                              │
+│ LIP SYNC   │                              │
+│ ☑ guard    │                              │
+│ MIC        │                              │
+│ usb ▾      │                              │
+│ LICENSE    │                              │
+│ 12d left   │                              │
+│ LATENCY    │                              │
+│ E2E 29ms   │                              │
+├────────────┴──────────────────────────────┤
 │ running · 32 fps · 960×540                │
-└───────────────────────────┘
+└───────────────────────────────────────────┘
 ```
 
 ## The model choice: Rival RT (default)
@@ -66,17 +66,33 @@ weights, you get the lightweight engine, not a crash.
 Decart and Delulu let you drop in a picture of the target character,
 outfit or scene. Morphcast does the same locally:
 
+- **Face swap (CPU, v1.8)**: pick a photo with a clear, frontal face and
+  the app puts that face on you in real time — MediaPipe FaceMesh
+  landmarks (bundled in the wheel, offline), OpenCV Delaunay warp,
+  Poisson `seamlessClone` so the borrowed face takes your lighting. No
+  GPU, no extra downloads beyond `mediapipe` (setup.bat installs it).
+  Works on every engine; the lip-sync guard pauses while the swap is
+  live so it can't fight the new face. No face in the photo? Status bar
+  says so and you get the palette recolour instead.
 - **Qwen Image Edit 2509** (Apache-2.0) is the true-conditioning engine:
   it edits your webcam frame from an instruction *plus* the reference
   image and renders a target plate in the background; the live loop then
   colour-matches your person matte toward that plate every frame (outfit /
   character looks) or uses the plate as the world (environment looks).
 - **Lightweight** engine honours the reference with no GPU at all:
-  luma-binned palette transfer recolours you toward the reference.
+  luma-binned palette transfer recolours you toward the reference's
+  *subject* (v1.8 crops the reference to its face first — a bright
+  background can no longer wash the recolour out).
 - The image never leaves your machine; there is no upload anywhere.
 
 In the GUI: **REFERENCE IMAGE → Load image…** (png/jpg/webp), Clear to
-reset. On the CLI: `--reference target.jpg`.
+reset, and the **Face swap** checkbox right below it. On the CLI:
+`--reference target.jpg`.
+
+Also new in v1.8: pressing **Start** auto-loads the selected model when
+its weights are already on disk (models genuinely fire on Start); if
+weights are missing, the status bar names the exact fix, and the MODEL
+panel shows whether CUDA/torch can run heavy engines at all.
 
 ## Lip sync — your lips stay yours, with audio from ANY mic
 
