@@ -76,7 +76,33 @@ class WebcamSource:
         self._cap = None
         self.backend_name = "?"   # backend that actually opened the camera
 
-    def _open(self):
+    # ── black-frame diagnosis (v1.7 field report: external webcam "went blank")
+    # Some Windows drivers open "successfully" but return solid-black frames
+    # forever — the device is held by another app or the backend can't talk
+    # to it. Those frames used to be yielded as valid, so the user stared at
+    # a black panel. We now count solid-black frames, switch to the next
+    # backend automatically, and raise a clear error if every backend is black.
+    BLACK_LUMA_MAX = 6          # solid black, not merely a dark room
+    BLACK_STREAK_LIMIT = 40     # ~1.3 s of black at 30 fps before switching
+
+    def _backend_order(self) -> list[tuple[int, str]]:
+        """Backend candidates for this camera index, best guess first."""
+        import cv2  # local import: optional dependency
+
+        names = {cv2.CAP_DSHOW: "dshow", cv2.CAP_MSMF: "msmf",
+                 cv2.CAP_ANY: "any", cv2.CAP_FFMPEG: "ffmpeg"}
+        order = [camera_backend()]
+        preferred = working_backend_for(self.index)
+        if preferred is not None and preferred in names.values():
+            # camera_devices() already proved this backend delivers frames —
+            # start there, skip the broken attempts
+            order = [b for b, n in names.items() if n == preferred]
+        for other in (cv2.CAP_DSHOW, cv2.CAP_MSMF, cv2.CAP_ANY):
+            if other not in order:
+                order.append(other)
+        return [(b, names.get(b, str(b))) for b in order]
+
+    def _open(self, exclude: tuple[str, ...] = ()):
         if self._cap is None:
             import cv2  # local import: optional dependency
 
@@ -89,21 +115,10 @@ class WebcamSource:
                 # raise, or return a closed capture while poisoning DirectShow
                 # for the rest of the process. So every attempt is wrapped and
                 # we fall through DSHOW → MSMF → CAP_ANY before giving up.
-                names = {cv2.CAP_DSHOW: "dshow", cv2.CAP_MSMF: "msmf",
-                         cv2.CAP_ANY: "any", cv2.CAP_FFMPEG: "ffmpeg"}
-                backends = [camera_backend()]
-                preferred = working_backend_for(self.index)
-                if preferred is not None and preferred in names.values():
-                    # camera_devices() already found the backend that delivers
-                    # frames for this index (machines polluted with virtual
-                    # camera drivers often have a DSHOW that cannot capture by
-                    # index at all) — start there, skip the broken attempts
-                    backends = [b for b, n in names.items() if n == preferred]
-                for other in (cv2.CAP_DSHOW, cv2.CAP_MSMF, cv2.CAP_ANY):
-                    if other not in backends:
-                        backends.append(other)
                 cap = None
-                for backend in backends:
+                for backend, name in self._backend_order():
+                    if name in exclude:
+                        continue            # this backend only made black frames
                     candidate = None
                     try:
                         candidate = cv2.VideoCapture(self.index, backend)
@@ -112,25 +127,34 @@ class WebcamSource:
                         candidate.set(cv2.CAP_PROP_FPS, self.fps)
                     except Exception as exc:  # noqa: BLE001 — driver crash, try next backend
                         print(f"[morphcast] camera {self.index}: backend "
-                              f"{names.get(backend, backend)} raised {exc} — trying next", flush=True)
+                              f"{name} raised {exc} — trying next", flush=True)
                         candidate = None
                     if candidate is not None and candidate.isOpened():
                         cap = candidate
-                        self.backend_name = names.get(backend, str(backend))
+                        self.backend_name = name
                         break
                     if candidate is not None:
                         candidate.release()
                 if cap is None:
                     # nothing opened — hand back a closed capture on the
-                    # primary backend so the frame loop reports the failure
+                    # first backend so the frame loop reports the failure
                     # cleanly instead of crashing
-                    cap = cv2.VideoCapture(self.index, backends[0])
-                    self.backend_name = names.get(backends[0], str(backends[0]))
+                    first = self._backend_order()[0]
+                    cap = cv2.VideoCapture(self.index, first[0])
+                    self.backend_name = first[1]
                 self._cap = cap
             else:
                 self._cap = cv2.VideoCapture(self.index)
                 self.backend_name = "url"
         return self._cap
+
+    @staticmethod
+    def _is_black(bgr) -> bool:
+        """True for a solid-black frame (lens cap, hijacked device, dead backend)."""
+        try:
+            return int(bgr.max()) <= WebcamSource.BLACK_LUMA_MAX
+        except Exception:  # noqa: BLE001 — odd frame, let it through
+            return False
 
     def frames(self) -> Iterator[Frame]:
         """Frame iterator that survives camera warm-up instead of dying.
@@ -139,8 +163,9 @@ class WebcamSource:
         right after open (sensor/DirectShow settle time). The old loop
         `if not ok: break` quit on the FIRST empty frame, so real cameras
         looked dead and the app fell back to the synthetic demo. We now
-        retry for a few seconds and raise a clear, device-specific error
-        only if the camera truly never delivers.
+        retry for a few seconds, switch backends when a device only makes
+        black frames, and raise a clear, device-specific error only if the
+        camera truly never delivers.
         """
         cap = self._open()
         label = self.describe()
@@ -151,13 +176,46 @@ class WebcamSource:
         blank_since: float | None = None
         blank_budget_s = 6.0
         last_err = ""
+        black_streak = 0
+        black_backends: list[str] = []      # backends that only produced black
         while True:
             ok, bgr = False, None
             try:
                 ok, bgr = cap.read()
             except Exception as exc:  # noqa: BLE001 — a dead capture retries until the budget runs out
                 ok, last_err = False, str(exc)
+            if ok and self._is_black(bgr):
+                # count solid black as NOT having a frame; never show it
+                black_streak += 1
+                if blank_since is None:
+                    blank_since = time.time()
+                elapsed_black = time.time() - blank_since
+                if black_streak >= self.BLACK_STREAK_LIMIT and elapsed_black >= 1.5:
+                    black_streak = 0
+                    tried = set(black_backends) | {self.backend_name}
+                    remaining = [n for _, n in self._backend_order()
+                                 if n not in tried]
+                    if remaining:
+                        if elapsed_black < blank_budget_s - 1.5:
+                            black_backends.append(self.backend_name)
+                            print(f"[morphcast] {label}: {self.BLACK_STREAK_LIMIT} black "
+                                  f"frames on {self.backend_name} — switching backend",
+                                  flush=True)
+                            try:
+                                cap.release()
+                            except Exception:  # noqa: BLE001
+                                pass
+                            self._cap = None
+                            cap = self._open(exclude=tuple(black_backends))
+                    elif elapsed_black >= 3.0:
+                        raise RuntimeError(
+                            f"{label} delivers only black frames on every backend "
+                            f"({', '.join(sorted(tried))}) — another app is likely "
+                            "holding it (Zoom / OBS / Teams / NDI), or the driver "
+                            "needs the camera unplugged and replugged")
+                continue
             if ok:
+                black_streak = 0
                 blank_since = None
                 yield Frame(image=bgr, meta={"ts": time.time()})
                 continue
@@ -166,6 +224,9 @@ class WebcamSource:
                 blank_since = now
             elif now - blank_since > blank_budget_s:
                 detail = f" (last error: {last_err})" if last_err else ""
+                if black_backends:
+                    detail = (f" (only black frames on: "
+                              f"{', '.join(dict.fromkeys(black_backends))})")
                 raise RuntimeError(
                     f"{label} delivered no frames in {blank_budget_s:.0f}s "
                     f"({self.backend_name} backend){detail} — close other apps "

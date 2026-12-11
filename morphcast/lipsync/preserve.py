@@ -29,13 +29,13 @@ class LipSyncGuard:
         self._mask_cache: dict[tuple, np.ndarray] = {}
         self.last_regions: FaceRegions | None = None
 
-    # ── tracking ────────────────────────────────────────────────
+    # ── tracking ──────────────────────────────────────────────────────────
     def track(self, image_bgr: np.ndarray, matte: np.ndarray | None = None) -> FaceRegions | None:
         regions = self.tracker.regions(image_bgr, matte)
         self.last_regions = regions
         return regions
 
-    # ── feathered ellipse mask (cached per geometry) ────────
+    # ── feathered ellipse mask (cached per geometry) ──────────────────────
     def _ellipse_mask(self, cx: float, cy: float, rx: float, ry: float,
                       shape: tuple[int, int]) -> np.ndarray:
         h, w = shape
@@ -53,7 +53,7 @@ class LipSyncGuard:
         self._mask_cache[key] = mask
         return mask
 
-    # ── the guard itself ────────────────────────────────────
+    # ── the guard itself ──────────────────────────────────────────────────
     def restore(self, transformed_bgr: np.ndarray, original_bgr: np.ndarray,
                 regions: FaceRegions | None) -> np.ndarray:
         """Return transformed pixels with the original mouth (and eyes) blended in."""
@@ -80,7 +80,14 @@ class LipSyncGuard:
         """Convenience for the live loop: track on the original, restore on the transform."""
         if not self.enabled:
             return transformed
-        regions = self.track(original.image, original.matte)
+        matte = original.matte
+        if original.meta.get("matte_source") == "passthrough":
+            # a full-frame passthrough matte is NOT face geometry — deriving
+            # mouth/eye ellipses from it would paste a giant wrong region over
+            # the output. FaceMesh (when mediapipe is installed) still tracks
+            # normally; the matte-derived estimate gets None and no-ops.
+            matte = None
+        regions = self.track(original.image, matte)
         if regions is None:
             return transformed
         image = self.restore(transformed.image, original.image, regions)

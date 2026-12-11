@@ -160,7 +160,6 @@ class LightweightEngine(TransformEngine):
         else:
             scene_name, grade_id = "studio", "original"
 
-        background = _scene(scene_name, h, w, self._t)
         if self._reference is not None and prompt != "original":
             graded = palette_transfer(img, self._reference, matte=None)
         else:
@@ -174,6 +173,18 @@ class LightweightEngine(TransformEngine):
             yi = (np.linspace(0, matte.shape[0] - 1, h)).astype(int)
             xi = (np.linspace(0, matte.shape[1] - 1, w)).astype(int)
             matte = matte[yi][:, xi]
+
+        # "passthrough" means NO real segmentation exists (PersonMatte found no
+        # model). Compositing a procedural scene + rim light through a fake
+        # matte was reported as "that synthetic shape around my display" — so
+        # without a real matte we keep the actual camera picture: whole-frame
+        # colour grade only, background swap and rim light stay off.
+        if frame.meta.get("matte_source", "mediapipe") == "passthrough":
+            return Frame(image=graded, matte=matte,
+                         meta={**frame.meta, "engine": self.name,
+                               "persona": prompt, "background": "off"})
+
+        background = _scene(scene_name, h, w, self._t)
         alpha = np.clip(matte, 0, 1)[..., None]
 
         # rim light from the matte gradient
@@ -186,4 +197,6 @@ class LightweightEngine(TransformEngine):
         out = out + rim * alpha
         out = np.clip(out, 0, 255).astype(np.uint8)
 
-        return Frame(image=out, matte=matte, meta={**frame.meta, "engine": self.name, "persona": prompt})
+        return Frame(image=out, matte=matte, meta={**frame.meta, "engine": self.name,
+                                                   "persona": prompt,
+                                                   "background": scene_name})
