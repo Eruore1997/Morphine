@@ -420,6 +420,9 @@ class Worker(_WorkerBase):
         self.reference_path = path
         engine = self.engine
         if engine is None:
+            # engine not created yet (Start builds the baseline) — say so
+            # instead of swallowing the pick silently
+            self.statusChanged.emit("reference saved — it activates when the pipeline starts")
             return
         if not path:
             engine.set_reference(None)
@@ -432,7 +435,12 @@ class Worker(_WorkerBase):
             self.statusChanged.emit(f"could not read reference image: {path}")
         elif getattr(engine, "supports_reference", False):
             engine.set_reference(ref)
-            self.statusChanged.emit("reference image active")
+            if getattr(engine, "name", "") == "lightweight":
+                self.statusChanged.emit(
+                    "reference active — recolouring you toward it; load "
+                    "Qwen Image Edit (GPU) for a true character swap")
+            else:
+                self.statusChanged.emit("reference image active")
         else:
             self.statusChanged.emit("this engine ignores reference images — "
                                     "use Lightweight or Qwen Image Edit")
