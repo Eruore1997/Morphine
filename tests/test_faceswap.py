@@ -73,7 +73,7 @@ def test_focus_reference_tiny_face_margin_clamps_to_image():
     assert out.size > 0
 
 
-# ── palette ──────────────────────────────────────────────────────────┐
+# ── palette ───────────────────────────────────────────────────────────
 
 def test_palette_transfer_strength_zero_is_passthrough():
     person = _noise_image(seed=11)
@@ -169,7 +169,7 @@ def test_warp_face_degenerate_landmarks_do_not_crash():
     assert out.shape == dst.shape
 
 
-# ── ReferenceFaceSwap lifecycle ──────────────────────────────────────┐
+# ── ReferenceFaceSwap lifecycle ───────────────────────────────────────
 
 def test_faceswap_without_mediapipe_degrades_cleanly():
     """No mediapipe on CI: set_reference → False, swap → None, no crash."""
