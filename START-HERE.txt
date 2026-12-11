@@ -1,5 +1,20 @@
-MORPHCAST v1.6 - QUICK START (Windows)
+MORPHCAST v1.7 - QUICK START (Windows)
 ======================================
+
+WHAT YOU WILL SEE (v1.7)
+  * Two video panels, side by side:
+      CAMERA  - what the camera sees (the raw input)
+      OUTPUT  - what OBS / Zoom / Discord receive (the AI result)
+  * If no camera is available you get a clear NO CAMERA FRAMES panel with
+    the reason - the app NEVER silently falls back to a fake demo anymore.
+  * The old "synthetic shape" overlay is gone. Without the segmentation
+    model the OUTPUT panel shows your real camera picture cleanly, and the
+    status bar says "no segmentation model yet - clean camera passthrough".
+    setup.bat installs that model automatically; once present, background
+    and scene swaps go live (status: "person segmentation active").
+  * An external webcam that opens but only delivers black frames is now
+    detected: Morphcast retries other backends automatically and shows a
+    clear error instead of a black panel.
 
 WHAT YOU NEED
   * Windows 10/11, 64-bit
@@ -68,7 +83,7 @@ WHERE MODELS LIVE
       python scripts\download_models.py --tier all
 
 WHICH BUILD AM I RUNNING?
-  * The window title shows it: "Morphcast v1.6.0". The console window
+  * The window title shows it: "Morphcast v1.7.0". The console window
     run.bat opens prints the same version line. Re-running setup.bat
     on an older install updates everything in place.
 
