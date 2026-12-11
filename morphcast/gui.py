@@ -286,6 +286,7 @@ class Worker(_WorkerBase):
         self._pending_frame = None        # first frame of a live source swap
         self._source_label = "synthetic"  # human label of the active source (error messages)
         self._matte_warned = False
+        self._matte_mode = ""             # "" | "passthrough" | "mediapipe" — announced once
         if cfg.lip_sync:
             from .lipsync import LipSyncGuard
 
@@ -524,6 +525,22 @@ class Worker(_WorkerBase):
                             f"matte unavailable, frames pass through: {exc}")
                     frame.matte = np.ones(frame.image.shape[:2], np.float32)
             self._timestamps += 33
+
+        # say ONCE which matte mode the user is in: passthrough (no
+        # segmentation model → clean camera, background swap off) vs real
+        # segmentation (scenes/background swap active). This is why the
+        # display may look 'just the camera' — never a mystery again.
+        mode = frame.meta.get("matte_source", "")
+        if mode and mode != self._matte_mode:
+            self._matte_mode = mode
+            if mode == "passthrough":
+                self.statusChanged.emit(
+                    "no segmentation model yet — clean camera passthrough "
+                    "(background/scene swap off). setup.bat installs it; "
+                    "the app keeps working meanwhile")
+            else:
+                self.statusChanged.emit(
+                    "person segmentation active — background swap enabled")
 
         engine = self.engine
         if engine is not None:
