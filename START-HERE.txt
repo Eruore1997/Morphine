@@ -1,5 +1,5 @@
-MORPHCAST - QUICK START (Windows)
-=================================
+MORPHCAST v1.5 - QUICK START (Windows)
+======================================
 
 WHAT YOU NEED
   * Windows 10/11, 64-bit
@@ -25,8 +25,10 @@ INSTALL (once)
          setup.bat --tier realtime    (~2.5 GB, realtime engine only)
          setup.bat --tier gguf        (~15 GB, quantised Lucy + Qwen)
          setup.bat --no-models        (skip downloads entirely)
-     - NVIDIA GPU? For the diffusion engines re-run:
-         setup.bat --with-gpu
+     - NVIDIA GPU? It is detected automatically and CUDA torch is
+       installed with it - no extra step. Overrides:
+         setup.bat --no-gpu      (never install CUDA torch)
+         setup.bat --with-gpu    (force the install, skip detection)
   4. When asked "Launch Morphcast now?" press Enter.
 
 EVERY DAY USE
@@ -65,9 +67,15 @@ WHERE MODELS LIVE
       setup.bat                              (resumable, skips finished files)
       python scripts\download_models.py --tier all
 
+WHICH BUILD AM I RUNNING?
+  * The window title shows it: "Morphcast v1.5.0". The console window
+    run.bat opens prints the same version line. Re-running setup.bat
+    on an older install updates everything in place.
+
 CAMERAS IN THE SOURCE PANEL
   * The SOURCE list shows real device names, e.g. "0: Integrated Webcam",
     "1: OBS Virtual Camera" - only cameras that actually deliver frames.
+    Changing the camera takes effect IMMEDIATELY - no Stop/Start needed.
     From a terminal you can list them without opening the GUI:
       run.bat --list-cameras
     Pick one from the command line with:  run.bat --camera 1
