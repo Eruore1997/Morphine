@@ -13,7 +13,7 @@ import math
 import numpy as np
 
 from ..stages import Frame
-from ..reference import palette_transfer
+from ..reference import build_palette, focus_reference, palette_transfer
 from .base import TransformEngine
 
 PERSON_MEAN_LUMA = 0.35
@@ -115,7 +115,12 @@ class LightweightEngine(TransformEngine):
 
     With a reference image set, the person is recoloured toward the
     reference's palette (see reference.palette_transfer) instead of the
-    fixed look grade — the CPU stand-in for reference conditioning.
+    fixed look grade — the CPU stand-in for reference conditioning. The
+    palette is built ONCE from the reference's subject (focus_reference:
+    face crop, centre-crop fallback) and cached — building it per frame
+    was both wasteful and, worse, averaged the background into the look.
+    The literal face swap lives in morphcast.faceswap and runs in the
+    Worker before this engine.
     """
 
     name = "lightweight"
@@ -140,13 +145,23 @@ class LightweightEngine(TransformEngine):
         self.height = height
         self._t = 0.0
         self._reference = None
+        self._palette = None          # cached from the focused reference crop
 
     def load(self) -> None:
         return None
 
     def set_reference(self, image_bgr) -> None:
-        """Activate palette-transfer conditioning from a reference image."""
-        self._reference = image_bgr
+        """Activate palette-transfer conditioning from a reference image.
+
+        The palette comes from the subject crop, not the whole photo — a
+        reference with a bright background must not wash the camera white.
+        """
+        if image_bgr is None:
+            self._reference = None
+            self._palette = None
+            return
+        self._reference = focus_reference(image_bgr)
+        self._palette = build_palette(self._reference)
 
     def transform(self, frame: Frame, prompt: str, strength: float = 0.6) -> Frame:
         self._t += 1.0 / 30.0
@@ -160,14 +175,14 @@ class LightweightEngine(TransformEngine):
         else:
             scene_name, grade_id = "studio", "original"
 
-        if self._reference is not None:
+        if self._palette is not None:
             # A reference image applies on EVERY look — including Original.
             # It used to be gated behind `prompt != "original"`, so with the
             # default look a freshly picked reference changed nothing at all
             # and read as "the character swap doesn't work". Strength follows
             # the UI slider (0 = no recolour, 1 = full palette replacement).
-            graded = palette_transfer(img, self._reference, matte=None,
-                                      strength=strength)
+            graded = palette_transfer(img, matte=None,
+                                      strength=strength, palette=self._palette)
         else:
             graded = _grade(img, grade_id)
 

@@ -121,13 +121,13 @@ class QwenEditEngine(TransformEngine):
             self._pipe.to("cuda")
         self.on_status(f"{self.name} ready")
 
-    # ── reference ─────────────────────────────────────────────────────
+    # ── reference ─────────────────────────────────────────────────────────
     def set_reference(self, image_bgr) -> None:
         with self._lock:
             self._reference = image_bgr
             self._dirty = image_bgr is not None
 
-    # ── live loop ─────────────────────────────────────────────────────
+    # ── live loop ─────────────────────────────────────────────────────────
     def transform(self, frame: Frame, prompt: str, strength: float = 0.6) -> Frame:
         look = looks_table().get(prompt)
         kind = look["kind"] if look else "outfit"
@@ -216,7 +216,12 @@ class QwenEditEngine(TransformEngine):
                 plate = np.asarray(result)[..., ::-1].astype(np.uint8)  # RGB->BGR
                 with self._lock:
                     self._plate = plate
-                    self._plate_palette = build_palette(plate)
+                    # palette from the plate's SUBJECT — the same
+                    # focus_reference fix as the lightweight engine, so a
+                    # bright plate background can't wash the person out
+                    from ..reference import focus_reference
+
+                    self._plate_palette = build_palette(focus_reference(plate))
                 self.on_status("reference plate ready")
             except Exception as exc:  # noqa: BLE001
                 self.on_status(f"plate render failed: {exc}")
