@@ -46,7 +46,7 @@ def _add(p: tuple[int, int], q: tuple[int, int]) -> tuple[int, int]:
     x1, y1 = p
     x2, y2 = q
     x3 = (x1 * y2 + x2 * y1) * pow(1 + _D * x1 * x2 * y1 * y2, _P - 2, _P)
-    y3 = (y1 * x2 + x1 * y2) * pow(1 - _D * x1 * x2 * y1 * y2, _P - 2, _P)
+    y3 = (y1 * y2 + x1 * x2) * pow(1 - _D * x1 * x2 * y1 * y2, _P - 2, _P)
     return (x3 % _P, y3 % _P)
 
 

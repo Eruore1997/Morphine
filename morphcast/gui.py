@@ -65,8 +65,16 @@ else:
             pass
 
 
-# ── weights-on-disk status for the MODEL panel ──────────────────────────
+# ── weights-on-disk status for the MODEL panel ──────────────────────
 _DL_MOD = None   # cached scripts/download_models.py module
+
+# Engines that run from EITHER of these weight bundles: GGUF for smaller
+# GPUs, full fp16 for top quality. Ready (and auto-loaded on Start) as soon
+# as ANY one bundle is completely on disk — the engine itself falls back to
+# the cached GGUF when the fp16 repo is absent (see lucy_edit.load).
+WEIGHT_ALTERNATIVES: dict[str, tuple[tuple[str, ...], ...]] = {
+    "lucy-edit": (("lucy",), ("lucy-gguf",)),
+}
 
 
 def _dl_module():
@@ -88,6 +96,22 @@ def _dl_module():
     return _DL_MOD
 
 
+def _key_states(mod, keys) -> tuple[list[str], list[str]]:
+    """Per-weight 'key STATE size' parts; ([], []) when the probe itself fails."""
+    parts, missing = [], []
+    for key in keys:
+        entry = mod.ENTRIES[key]
+        try:
+            st = mod.repo_state(entry.repo, entry.patterns(None), None)
+        except Exception:  # noqa: BLE001
+            return [], []
+        gb = f" {st['gb']:.1f} GB" if st.get("gb") else ""
+        parts.append(f"{key} {st['state']}{gb}")
+        if st["state"] in ("MISSING", "EMPTY", "PARTIAL"):
+            missing.append(key)
+    return parts, missing
+
+
 def weights_hint(engine_id: str) -> str:
     """One line per needed weight: FOUND / PARTIAL / MISSING + on-disk size.
 
@@ -103,20 +127,30 @@ def weights_hint(engine_id: str) -> str:
         return ""
     if not keys:
         return "Weights: none needed (runs on CPU)"
-    parts, missing = [], []
-    for key in keys:
-        entry = mod.ENTRIES[key]
-        try:
-            st = mod.repo_state(entry.repo, entry.patterns(None), None)
-        except Exception:  # noqa: BLE001
+    groups = WEIGHT_ALTERNATIVES.get(engine_id)
+    if groups is None:
+        parts, missing = _key_states(mod, keys)
+        if not parts:
             return ""
-        gb = f" {st['gb']:.1f} GB" if st.get("gb") else ""
-        parts.append(f"{key} {st['state']}{gb}")
-        if st["state"] in ("MISSING", "EMPTY", "PARTIAL"):
-            missing.append(key)
-    line = "Weights: " + "  ·  ".join(parts)
-    if missing:
-        line += "\nMissing → re-run setup.bat (resumable), then press Load model."
+        line = "Weights: " + "  ·  ".join(parts)
+        if missing:
+            line += "\nMissing → re-run setup.bat (resumable), then press Load model."
+        return line
+    # either-bundle engines (lucy-edit): GGUF or fp16 both count
+    lines, any_ready = [], False
+    for group in groups:
+        parts, missing = _key_states(mod, list(group))
+        if not parts:
+            return ""
+        if missing:
+            lines.append("Weights: " + "  ·  ".join(parts))
+        else:
+            any_ready = True
+            lines.append("Weights: " + "  ·  ".join(parts) + "   ← enough on its own")
+    line = "\n".join(lines)
+    if not any_ready:
+        line += ("\nEither bundle works (GGUF for smaller GPUs, fp16 for top "
+                 "quality) — run setup.bat to fetch one, then press Load model.")
     return line
 
 
@@ -932,7 +966,7 @@ class MainWindow(_WindowBase):  # noqa: F821 — _WindowBase is QMainWindow when
 
         self.setCentralWidget(root)
 
-        # ── toolbar ───────────────────────────────────────────────────
+        # ── toolbar ───────────────────────────────────────────────
         bar = self.statusBar()
         self.status_label = QLabel("ready")
         self.fps_label = QLabel("")
@@ -1025,7 +1059,7 @@ class MainWindow(_WindowBase):  # noqa: F821 — _WindowBase is QMainWindow when
             QTimer.singleShot(1900, lambda: self.model_combo.setCurrentIndex(2))
             QTimer.singleShot(2600, self._selftest_finish)
 
-    # ── actions ───────────────────────────────────────────────────────
+    # ── actions ─────────────────────────────────────────────────────
     def _request_load(self) -> None:
         engine_id = self.model_combo.currentData()
         self.load_btn.setEnabled(False)
@@ -1036,6 +1070,10 @@ class MainWindow(_WindowBase):  # noqa: F821 — _WindowBase is QMainWindow when
 
     def weights_ready(self, engine_id: str) -> bool | None:
         """True = every weight this engine needs is FOUND on disk.
+
+        Engines listed in WEIGHT_ALTERNATIVES (lucy-edit) are ready when ANY
+        bundle is complete — GGUF alone is enough; the engine auto-falls
+        back to it when the fp16 repo is absent.
 
         None when the probe cannot run (download script missing) — callers
         keep the manual 'Load model' behaviour instead of guessing.
@@ -1048,15 +1086,21 @@ class MainWindow(_WindowBase):  # noqa: F821 — _WindowBase is QMainWindow when
             return None
         if not keys:
             return True
-        for key in keys:
-            entry = mod.ENTRIES[key]
-            try:
-                st = mod.repo_state(entry.repo, entry.patterns(None), None)
-            except Exception:  # noqa: BLE001 — a broken cache path is not fatal
-                return None
-            if st.get("state") != "FOUND":
-                return False
-        return True
+        groups = WEIGHT_ALTERNATIVES.get(engine_id) or (tuple(keys),)
+        for group in groups:
+            group_ok = True
+            for key in group:
+                entry = mod.ENTRIES[key]
+                try:
+                    st = mod.repo_state(entry.repo, entry.patterns(None), None)
+                except Exception:  # noqa: BLE001 — a broken cache path is not fatal
+                    return None
+                if st.get("state") != "FOUND":
+                    group_ok = False
+                    break
+            if group_ok:
+                return True
+        return False
 
     def _maybe_autoload(self) -> None:
         """Start fires the models too — when the weights are actually on disk.
@@ -1201,7 +1245,7 @@ class MainWindow(_WindowBase):  # noqa: F821 — _WindowBase is QMainWindow when
         self.ref_thumb.setPixmap(pixmap.scaledToWidth(260, Qt.SmoothTransformation))
         self.ref_clear.setEnabled(True)
 
-    # ── lip sync ─────────────────────────────────────────────────────
+    # ── lip sync ─────────────────────────────────────────────────
     def _toggle_lipsync(self, enabled: bool) -> None:
         self.worker.lipSyncChanged.emit(enabled)
 
@@ -1249,7 +1293,7 @@ class MainWindow(_WindowBase):  # noqa: F821 — _WindowBase is QMainWindow when
         if selector is not None:
             self.worker.micChanged.emit(str(selector))
 
-    # ── license (time lock + one-device binding) ──────────────────
+    # ── license (time lock + one-device binding) ───────────────
     def _activate_license(self) -> None:
         key = self.license_input.toPlainText().strip()
         if not key:
@@ -1299,7 +1343,7 @@ class MainWindow(_WindowBase):  # noqa: F821 — _WindowBase is QMainWindow when
         QApplication.clipboard().setText(self._license_status.device_id)
         self.status_label.setText("device id copied — send it to the issuer for a bound key")
 
-    # ── latency calculator ────────────────────────────────────────────
+    # ── latency calculator ────────────────────────────────────────
     def _save_latency_report(self) -> None:
         from PySide6.QtWidgets import QFileDialog
 
@@ -1311,7 +1355,7 @@ class MainWindow(_WindowBase):  # noqa: F821 — _WindowBase is QMainWindow when
         self.worker._report_path = path   # consumed inside the worker's next tick
         self.status_label.setText("saving latency report…")
 
-    # ── preview ─────────────────────────────────────────────────────
+    # ── preview ─────────────────────────────────────────────────
     def _show_frame(self, image: np.ndarray) -> None:
         self._last_frame = image
         if self.preview_win is not None:            # video lives in the pop-out
@@ -1352,7 +1396,7 @@ class MainWindow(_WindowBase):  # noqa: F821 — _WindowBase is QMainWindow when
         if self.preview_win is not None:
             self.preview_win.video.setText("waiting for frames…")
 
-    # ── pop-out preview + virtual camera ────────────────────────────
+    # ── pop-out preview + virtual camera ────────────────────────
     def _toggle_popout(self) -> None:
         if self.preview_win is not None:
             self.preview_win.close()
