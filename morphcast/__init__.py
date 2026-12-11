@@ -7,4 +7,4 @@ calculator, and owner-signed time-limited license keys (one device at a
 time). No APIs, no accounts, no chat.
 """
 
-__version__ = "1.7.1"
+__version__ = "1.8.0"

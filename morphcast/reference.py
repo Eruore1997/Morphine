@@ -9,7 +9,8 @@ scene you want. Morphcast does the same locally:
   colour-matches you toward that plate every frame.
 - Lightweight engine (CPU): `palette_transfer` recolours the person matte
   toward the reference's luma-binned palette — a real, visible
-  reference-driven effect with zero GPU.
+  reference-driven effect with zero GPU — plus the v1.8 CPU **face swap**
+  (see faceswap.py) that puts the reference person's face on you.
 
 The reference image itself never leaves the machine.
 """
@@ -89,6 +90,41 @@ def _resize(img: np.ndarray, h: int, w: int) -> np.ndarray:
     return img[yi][:, xi]
 
 
+def focus_reference(image_bgr: np.ndarray, margin: float = 0.5) -> np.ndarray:
+    """Crop the reference to its subject so palettes describe the PERSON.
+
+    v1.8 bug: palettes were built from the WHOLE reference image. A photo
+    with a bright wall / screen around the person produced a white-grey
+    palette, so the recolour washed the camera toward white and read as
+    "nothing happened". Face crop (FaceMesh) when a face is detectable,
+    generous margins to keep hair/shoulders; centre crop as fallback so
+    the function always returns something usable.
+    """
+    h, w = image_bgr.shape[:2]
+    bbox = None
+    try:
+        from .faceswap import detect_face_points
+
+        pts = detect_face_points(image_bgr)
+        if pts is not None:
+            bbox = (pts[:, 0].min(), pts[:, 1].min(), pts[:, 0].max(), pts[:, 1].max())
+    except Exception:  # noqa: BLE001 — focus is an optimisation, never a blocker
+        bbox = None
+    if bbox is None:
+        cw, ch = max(1, int(w * 0.62)), max(1, int(h * 0.62))
+        x0, y0 = (w - cw) // 2, (h - ch) // 2
+        return image_bgr[y0:y0 + ch, x0:x0 + cw]
+    x0, y0, x1, y1 = bbox
+    fw, fh = (x1 - x0) * margin, (y1 - y0) * margin
+    rx0 = max(0, int(x0 - fw))
+    ry0 = max(0, int(y0 - fh))
+    rx1 = min(w, int(x1 + fw) + 1)
+    ry1 = min(h, int(y1 + fh) + 1)
+    if rx1 - rx0 < 8 or ry1 - ry0 < 8:
+        return image_bgr
+    return image_bgr[ry0:ry1, rx0:rx1]
+
+
 def _luma(img01: np.ndarray) -> np.ndarray:
     return img01[..., 2] * 0.299 + img01[..., 1] * 0.587 + img01[..., 0] * 0.114
 
@@ -116,17 +152,25 @@ def build_palette(reference_bgr: np.ndarray, bins: int = 12) -> np.ndarray:
     return palette
 
 
-def palette_transfer(person_bgr: np.ndarray, reference_bgr: np.ndarray,
+def palette_transfer(person_bgr: np.ndarray, reference_bgr: np.ndarray | None = None,
                      matte: np.ndarray | None = None, bins: int = 12,
-                     strength: float = 0.85) -> np.ndarray:
+                     strength: float = 0.85,
+                     palette: np.ndarray | None = None) -> np.ndarray:
     """Recolour the person toward the reference's palette, keeping shading.
 
     Luma bins of the reference give a target colour per brightness level;
     person pixels adopt that colour scaled by their own shading. This is the
     CPU-era stand-in for conditioning — the qwen-edit engine does the true
-    reference-conditioned render on a GPU.
+    reference-conditioned render on a GPU, and the v1.8 faceswap module does
+    the literal identity swap on CPU.
+
+    Pass a prebuilt ``palette`` (from ``build_palette`` on a FOCUSED crop)
+    to skip rebuilding it every frame — the hot loop calls this 30×/s.
     """
-    palette = build_palette(reference_bgr, bins)
+    if palette is None:
+        if reference_bgr is None:
+            return person_bgr
+        palette = build_palette(reference_bgr, bins)
     if strength <= 0:
         return person_bgr          # slider at zero = untouched camera picture
     img = person_bgr.astype(np.float32) / 255.0
