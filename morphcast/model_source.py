@@ -128,3 +128,52 @@ def describe_mirror() -> str:
     if cfg.get("repos"):
         parts.append(f"{len(cfg['repos'])} exact repo override(s)")
     return " + ".join(parts) if parts else "off — official Hugging Face repos"
+
+
+# ── GGUF auto-locate: make "quantization = gguf" work without a path ────────
+
+def hub_cache_dir() -> Path:
+    """Mirror huggingface_hub's cache resolution without importing it.
+
+    Order: HF_HUB_CACHE (or HUGGINGFACE_HUB_CACHE), then $HF_HOME/hub, then
+    the default ~/.cache/huggingface/hub — the same place
+    scripts/download_models.py puts the weights.
+    """
+    env = os.environ.get("HF_HUB_CACHE") or os.environ.get("HUGGINGFACE_HUB_CACHE")
+    if env:
+        return Path(env)
+    base = os.environ.get("HF_HOME") or Path.home() / ".cache" / "huggingface"
+    return Path(base) / "hub"
+
+
+def find_cached_gguf(family: str, quant: str = "") -> Path | None:
+    """Find a downloaded .gguf transformer file in the Hugging Face cache.
+
+    `family` is a case-insensitive fragment of the repo name, e.g.
+    "Qwen-Image-Edit" matches models--QuantStack--Qwen-Image-Edit-2509-GGUF,
+    "Lucy-Edit" matches models--befox--Lucy-Edit-Dev-GGUF. When `quant` is
+    given (e.g. "Q4_K_M", "Q5_0") a file whose name contains it wins; the
+    largest .gguf in the family wins otherwise. None when nothing is cached
+    yet — callers turn that into a "run setup.bat / download_models.py"
+    message instead of a bare "no .gguf file given".
+    """
+    cache = hub_cache_dir()
+    if not cache.exists():
+        return None
+    fam = family.lower()
+    best: tuple[int, Path] | None = None          # (score, path)
+    for repo_dir in sorted(cache.glob("models--*--*")):
+        if fam not in repo_dir.name.lower():
+            continue
+        for path in repo_dir.rglob("*.gguf"):
+            try:
+                if not path.is_file() or path.stat().st_size < 50_000_000:
+                    continue                        # stubs/READMEs, not weights
+                size = path.stat().st_size
+            except OSError:
+                continue
+            quant_hit = 1 if (quant and quant.lower() in path.name.lower()) else 0
+            score = (quant_hit, size)               # quant match first, then size
+            if best is None or score > best[0]:
+                best = (score, path)
+    return best[1] if best is not None else None
