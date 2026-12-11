@@ -25,6 +25,7 @@ from . import __version__ as APP_VERSION
 from .config import PipelineConfig, looks_table
 from .capture import camera_devices, is_virtual_camera
 from .engines import ENGINE_INFO, LightweightEngine, build_engine
+from .faceswap import ReferenceFaceSwap
 from .latency import LatencyMonitor
 from .licensing import build_default_gate
 from .output import build_output, vcam_status
@@ -64,7 +65,7 @@ else:
             pass
 
 
-# ── weights-on-disk status for the MODEL panel ────────────────────────────
+# ── weights-on-disk status for the MODEL panel ──────────────────────────
 _DL_MOD = None   # cached scripts/download_models.py module
 
 
@@ -117,6 +118,28 @@ def weights_hint(engine_id: str) -> str:
     if missing:
         line += "\nMissing → re-run setup.bat (resumable), then press Load model."
     return line
+
+
+_CUDA_NOTE: str | None = None
+
+
+def cuda_note() -> str:
+    """One honest line about this machine's ability to run heavy engines.
+
+    "Models don't fire" usually means CPU-only torch (or no torch at all):
+    every heavy engine needs CUDA. Cached — importing torch is slow.
+    """
+    global _CUDA_NOTE
+    if _CUDA_NOTE is None:
+        try:
+            import torch
+
+            _CUDA_NOTE = ("CUDA: available — GPU engines can load" if torch.cuda.is_available()
+                          else "CUDA: NOT available (CPU-only torch) — heavy engines cannot load; "
+                               "setup.bat installs the CUDA build of torch")
+        except Exception:  # noqa: BLE001
+            _CUDA_NOTE = "torch: not installed — heavy engines cannot load until setup.bat runs"
+    return _CUDA_NOTE
 
 
 STYLESHEET = """
@@ -260,6 +283,7 @@ class Worker(_WorkerBase):
     lipSyncChanged = _SignalBase(bool)                 # lip-sync guard on/off
     micChanged = _SignalBase(str)                      # mic selector: "off" | "default" | device index
     sourceRequested = _SignalBase(str)                 # source id — switches LIVE while running
+    faceSwapChanged = _SignalBase(bool)                # reference-photo face swap on/off
 
     def __init__(self, cfg: PipelineConfig) -> None:
         super().__init__()
@@ -287,13 +311,18 @@ class Worker(_WorkerBase):
         self._source_label = "synthetic"  # human label of the active source (error messages)
         self._matte_warned = False
         self._matte_mode = ""             # "" | "passthrough" | "mediapipe" — announced once
+        self.faceswap = ReferenceFaceSwap(cfg.engine.width, cfg.engine.height)
+        self.faceswap_enabled = True
+        self._swap_announced = False           # "face swap LIVE" fires once
+        self._swap_waiting_announced = False   # "look at the camera" fires once per gap
+        self._swap_warned = False
         if cfg.lip_sync:
             from .lipsync import LipSyncGuard
 
             self.guard = LipSyncGuard(cfg.engine.width, cfg.engine.height,
                                       preserve_eyes=cfg.preserve_eyes, enabled=True)
 
-    # ── slots (run in the worker thread) ──────────────────────────────────
+    # ── slots (run in the worker thread) ─────────────────────────────
     def _camera_label(self, source_id: str) -> str:
         """'camera 1 (Logitech C270)' — names come from DirectShow, no probing."""
         if source_id == "synthetic" or ":" not in source_id:
@@ -376,6 +405,7 @@ class Worker(_WorkerBase):
             self.output.close()
             self.output = None
         self.statusChanged.emit("stopped")
+
     def on_load(self, engine_id: str, quantization: str, low_vram: bool, model_id: str) -> None:
         try:
             self.statusChanged.emit(f"loading {ENGINE_INFO[engine_id].label}…")
@@ -419,31 +449,54 @@ class Worker(_WorkerBase):
     def on_reference(self, path: str) -> None:
         self.reference_path = path
         engine = self.engine
-        if engine is None:
-            # engine not created yet (Start builds the baseline) — say so
-            # instead of swallowing the pick silently
-            self.statusChanged.emit("reference saved — it activates when the pipeline starts")
-            return
         if not path:
-            engine.set_reference(None)
-            self.statusChanged.emit("reference image cleared")
+            if engine is not None and getattr(engine, "supports_reference", False):
+                engine.set_reference(None)
+            self.faceswap.clear_reference()
+            self._swap_announced = False
+            self._swap_waiting_announced = False
+            self.statusChanged.emit("reference cleared — face swap off, presets restored")
             return
         from .reference import load_reference
 
         ref = load_reference(path, self.cfg.engine.width, self.cfg.engine.height)
         if ref is None:
             self.statusChanged.emit(f"could not read reference image: {path}")
-        elif getattr(engine, "supports_reference", False):
+            return
+        face_found = False
+        if self.faceswap_enabled:
+            face_found = self.faceswap.set_reference(ref)
+        if engine is not None and getattr(engine, "supports_reference", False):
             engine.set_reference(ref)
-            if getattr(engine, "name", "") == "lightweight":
-                self.statusChanged.emit(
-                    "reference active — recolouring you toward it; load "
-                    "Qwen Image Edit (GPU) for a true character swap")
-            else:
-                self.statusChanged.emit("reference image active")
+        if engine is None:
+            # engine not created yet (Start builds the baseline) — say so
+            # instead of swallowing the pick silently
+            self.statusChanged.emit(
+                "reference saved — face swap + recolour activate when the pipeline starts")
+            return
+        if face_found:
+            extra = " + palette recolour" if getattr(engine, "name", "") == "lightweight" else ""
+            self.statusChanged.emit(f"reference active — face swap ON{extra}")
+        elif not self.faceswap_enabled:
+            self.statusChanged.emit("reference active — recolour only (face swap is ticked off)")
+        elif not self.faceswap.available:
+            self.statusChanged.emit(
+                "reference active — recolour only. Face swap needs mediapipe: "
+                "pip install mediapipe (setup.bat does it)")
         else:
-            self.statusChanged.emit("this engine ignores reference images — "
-                                    "use Lightweight or Qwen Image Edit")
+            self.statusChanged.emit(
+                "reference active — recolour only: NO FACE FOUND in the photo. "
+                "Face swap needs a clear, frontal, well-lit face")
+
+    def on_faceswap(self, enabled: bool) -> None:
+        self.faceswap_enabled = enabled
+        if not enabled:
+            self.faceswap.clear_reference()
+            self._swap_announced = False
+            self.statusChanged.emit("face swap off — reference used for recolour only")
+        elif self.reference_path:
+            # re-arm with the path the user already picked
+            self.on_reference(self.reference_path)
 
     def on_lipsync(self, enabled: bool) -> None:
         self.lipsync_enabled = enabled
@@ -483,7 +536,7 @@ class Worker(_WorkerBase):
         index = int(source_id.split(":")[1])
         return WebcamSource(index, self.cfg.engine.width, self.cfg.engine.height, self.cfg.engine.fps)
 
-    # ── frame loop ────────────────────────────────────────────────────────
+    # ── frame loop ───────────────────────────────────────────────────────
     def _tick(self) -> None:
         if not self.running:
             return
@@ -551,6 +604,33 @@ class Worker(_WorkerBase):
                     "person segmentation active — background swap enabled")
 
         engine = self.engine
+        swap_applied = False
+        if self.faceswap_enabled and self.faceswap.has_reference:
+            # the literal "make me look like THIS": the reference photo's
+            # face replaces yours, before the look engine grades the frame
+            with monitor.stage("faceswap"):
+                try:
+                    # the checkbox is the on/off switch; the slider keeps its
+                    # look-strength meaning (55% default → strong, 100% → full)
+                    s = 0.55 + 0.45 * (self.current_strength / 100.0)
+                    swapped = self.faceswap.swap(frame.image, s)
+                except Exception as exc:  # noqa: BLE001 — never kill the loop
+                    if not self._swap_warned:
+                        self._swap_warned = True
+                        self.statusChanged.emit(f"face swap error: {exc}")
+                    swapped = None
+            if swapped is not None:
+                frame = Frame(image=swapped, matte=frame.matte,
+                              meta={**frame.meta, "faceswap": True})
+                swap_applied = True
+                if not self._swap_announced:
+                    self._swap_announced = True
+                    self._swap_waiting_announced = False
+                    self.statusChanged.emit("face swap LIVE — you are wearing the reference face")
+            elif not self._swap_waiting_announced:
+                self._swap_waiting_announced = True
+                self.statusChanged.emit("face swap waiting — look straight at the camera")
+
         if engine is not None:
             try:
                 with monitor.stage("transform"):
@@ -561,7 +641,9 @@ class Worker(_WorkerBase):
         else:
             out = frame
 
-        if self.guard is not None and self.guard.enabled:
+        if self.guard is not None and self.guard.enabled and not swap_applied:
+            # the guard pastes YOUR lips/eyes back into the frame — that would
+            # fight a fresh face swap, so it pauses while the swap is applied
             with monitor.stage("lip-guard"):
                 out = self.guard.process(out, frame)
 
@@ -641,7 +723,7 @@ class MainWindow(_WindowBase):  # noqa: F821 — _WindowBase is QMainWindow when
         layout.setContentsMargins(14, 14, 14, 14)
         layout.setSpacing(14)
 
-        # ── left column ───────────────────────────────────────────────────
+        # ── left column ───────────────────────────────────────────────
         left = QVBoxLayout()
         left.setSpacing(10)
 
@@ -731,6 +813,9 @@ class MainWindow(_WindowBase):  # noqa: F821 — _WindowBase is QMainWindow when
         self.ref_thumb.setMinimumHeight(56)
         self.ref_thumb.setWordWrap(True)
         left.addWidget(self.ref_thumb)
+        self.faceswap_box = QCheckBox("Face swap — the reference face replaces mine (CPU)")
+        self.faceswap_box.setChecked(True)
+        left.addWidget(self.faceswap_box)
 
         left.addWidget(section("LIP SYNC"))
         self.lipsync_box = QCheckBox("Preserve my lips & eyes (guard)")
@@ -847,7 +932,7 @@ class MainWindow(_WindowBase):  # noqa: F821 — _WindowBase is QMainWindow when
 
         self.setCentralWidget(root)
 
-        # ── toolbar ───────────────────────────────────────────────────────
+        # ── toolbar ───────────────────────────────────────────────────
         bar = self.statusBar()
         self.status_label = QLabel("ready")
         self.fps_label = QLabel("")
@@ -876,7 +961,7 @@ class MainWindow(_WindowBase):  # noqa: F821 — _WindowBase is QMainWindow when
         container.setLayout(tb)
         self.setCentralWidget(container)
 
-        # ── wiring ────────────────────────────────────────────────────────
+        # ── wiring ────────────────────────────────────────────────────
         self.thread.start()
         self.load_btn.clicked.connect(self._request_load)
         self.start_btn.clicked.connect(self._toggle_start)
@@ -888,6 +973,7 @@ class MainWindow(_WindowBase):  # noqa: F821 — _WindowBase is QMainWindow when
         self.output_combo.currentIndexChanged.connect(self._apply_output)
         self.ref_btn.clicked.connect(self._pick_reference)
         self.ref_clear.clicked.connect(self._clear_reference)
+        self.faceswap_box.toggled.connect(self._toggle_faceswap)
         self.lipsync_box.toggled.connect(self._toggle_lipsync)
         self.mic_combo.currentIndexChanged.connect(self._apply_mic)
         self.mic_refresh.clicked.connect(self._refresh_mics)
@@ -911,6 +997,7 @@ class MainWindow(_WindowBase):  # noqa: F821 — _WindowBase is QMainWindow when
         self.worker.strengthChanged.connect(self.worker.on_strength)
         self.worker.outputChanged.connect(self.worker.on_output)
         self.worker.referenceChanged.connect(self.worker.on_reference)
+        self.worker.faceSwapChanged.connect(self.worker.on_faceswap)
         self.worker.lipSyncChanged.connect(self.worker.on_lipsync)
         self.worker.micChanged.connect(self.worker.on_mic_changed)
         self.worker.micStatsChanged.connect(self.mic_label.setText)
@@ -938,7 +1025,7 @@ class MainWindow(_WindowBase):  # noqa: F821 — _WindowBase is QMainWindow when
             QTimer.singleShot(1900, lambda: self.model_combo.setCurrentIndex(2))
             QTimer.singleShot(2600, self._selftest_finish)
 
-    # ── actions ───────────────────────────────────────────────────────────
+    # ── actions ───────────────────────────────────────────────────────
     def _request_load(self) -> None:
         engine_id = self.model_combo.currentData()
         self.load_btn.setEnabled(False)
@@ -946,6 +1033,58 @@ class MainWindow(_WindowBase):  # noqa: F821 — _WindowBase is QMainWindow when
         self.worker.loadRequested.emit(
             engine_id, self.quant_combo.currentData(), self.low_vram_box.isChecked(), self.cfg.engine.model_id
         )
+
+    def weights_ready(self, engine_id: str) -> bool | None:
+        """True = every weight this engine needs is FOUND on disk.
+
+        None when the probe cannot run (download script missing) — callers
+        keep the manual 'Load model' behaviour instead of guessing.
+        """
+        mod = _dl_module()
+        if mod is None:
+            return None
+        keys = mod.ENGINE_TO_KEYS.get(engine_id)
+        if keys is None:
+            return None
+        if not keys:
+            return True
+        for key in keys:
+            entry = mod.ENTRIES[key]
+            try:
+                st = mod.repo_state(entry.repo, entry.patterns(None), None)
+            except Exception:  # noqa: BLE001 — a broken cache path is not fatal
+                return None
+            if st.get("state") != "FOUND":
+                return False
+        return True
+
+    def _maybe_autoload(self) -> None:
+        """Start fires the models too — when the weights are actually on disk.
+
+        v1.7 behaviour confused people: Start only ran the CPU baseline and
+        the selected model sat idle until a separate 'Load model' click.
+        Now: weights FOUND → the selected engine loads immediately (the same
+        path as the button, models really do fire on Start); weights
+        MISSING → a status line that names the exact fix instead of silence.
+        """
+        engine_id = self.model_combo.currentData() or "lightweight"
+        if engine_id in ("lightweight", "lucy-api"):
+            return
+        ready = self.weights_ready(engine_id)
+        if ready is True:
+            info = ENGINE_INFO.get(engine_id)
+            label = info.label.split(" — ")[0] if info else engine_id
+            self.status_label.setText(f"auto-loading {label} (weights found on disk)…")
+            self.load_btn.setEnabled(False)
+            self.load_btn.setText("Loading…")
+            self.worker.loadRequested.emit(
+                engine_id, self.quant_combo.currentData(),
+                self.low_vram_box.isChecked(), self.cfg.engine.model_id)
+        elif ready is False:
+            self.status_label.setText(
+                f"weights for {engine_id} are not on disk — run setup.bat to download "
+                "them, then press Load model (the CPU pipeline runs meanwhile)")
+        # ready is None: probe unavailable — manual 'Load model' applies
 
     def _load_done(self) -> None:
         self.load_btn.setEnabled(True)
@@ -966,6 +1105,7 @@ class MainWindow(_WindowBase):  # noqa: F821 — _WindowBase is QMainWindow when
         if self.start_btn.text() == "Start" or force:
             source_id = self.source_combo.currentData() or "synthetic"
             self.worker.startRequested.emit(source_id)
+            self._maybe_autoload()
             self.start_btn.setText("Stop")
             self.start_btn.setObjectName("stop")
             self.start_btn.style().unpolish(self.start_btn)
@@ -998,6 +1138,8 @@ class MainWindow(_WindowBase):  # noqa: F821 — _WindowBase is QMainWindow when
             hint = ""
         if hint:
             text = (text + "\n" + hint) if text else hint
+        if engine_id not in ("lightweight", "lucy-api"):
+            text = (text + "\n" + cuda_note()) if text else cuda_note()
         self.info_label.setText(text)
         heavy = engine_id not in ("lightweight",)
         self.quant_combo.setEnabled(heavy)
@@ -1030,7 +1172,7 @@ class MainWindow(_WindowBase):  # noqa: F821 — _WindowBase is QMainWindow when
         if self.preview_win is not None:   # keep the pop-out's button in sync
             self.preview_win.set_vcam_active(target == "virtualcam")
 
-    # ── reference image ──────────────────────────────────────────────────
+    # ── reference image ──────────────────────────────────────────────
     def _pick_reference(self) -> None:
         from PySide6.QtWidgets import QFileDialog
 
@@ -1048,6 +1190,9 @@ class MainWindow(_WindowBase):  # noqa: F821 — _WindowBase is QMainWindow when
         self.ref_clear.setEnabled(False)
         self.worker.referenceChanged.emit("")
 
+    def _toggle_faceswap(self, enabled: bool) -> None:
+        self.worker.faceSwapChanged.emit(enabled)
+
     def _set_reference_thumb(self, path: str) -> None:
         pixmap = QPixmap(path)
         if pixmap.isNull():
@@ -1056,11 +1201,11 @@ class MainWindow(_WindowBase):  # noqa: F821 — _WindowBase is QMainWindow when
         self.ref_thumb.setPixmap(pixmap.scaledToWidth(260, Qt.SmoothTransformation))
         self.ref_clear.setEnabled(True)
 
-    # ── lip sync ─────────────────────────────────────────────────────────
+    # ── lip sync ─────────────────────────────────────────────────────
     def _toggle_lipsync(self, enabled: bool) -> None:
         self.worker.lipSyncChanged.emit(enabled)
 
-    # ── microphone (audio-driven lip sync) ───────────────────────────────
+    # ── microphone (audio-driven lip sync) ─────────────────────────
     def _populate_mics(self) -> None:
         """Enumerate every input device; degrade gracefully without sounddevice."""
         self.mic_combo.blockSignals(True)
@@ -1104,7 +1249,7 @@ class MainWindow(_WindowBase):  # noqa: F821 — _WindowBase is QMainWindow when
         if selector is not None:
             self.worker.micChanged.emit(str(selector))
 
-    # ── license (time lock + one-device binding) ───────────────────────
+    # ── license (time lock + one-device binding) ──────────────────
     def _activate_license(self) -> None:
         key = self.license_input.toPlainText().strip()
         if not key:
@@ -1154,7 +1299,7 @@ class MainWindow(_WindowBase):  # noqa: F821 — _WindowBase is QMainWindow when
         QApplication.clipboard().setText(self._license_status.device_id)
         self.status_label.setText("device id copied — send it to the issuer for a bound key")
 
-    # ── latency calculator ──────────────────────────────────────────────
+    # ── latency calculator ────────────────────────────────────────────
     def _save_latency_report(self) -> None:
         from PySide6.QtWidgets import QFileDialog
 
@@ -1166,7 +1311,7 @@ class MainWindow(_WindowBase):  # noqa: F821 — _WindowBase is QMainWindow when
         self.worker._report_path = path   # consumed inside the worker's next tick
         self.status_label.setText("saving latency report…")
 
-    # ── preview ───────────────────────────────────────────────────────
+    # ── preview ─────────────────────────────────────────────────────
     def _show_frame(self, image: np.ndarray) -> None:
         self._last_frame = image
         if self.preview_win is not None:            # video lives in the pop-out
@@ -1207,7 +1352,7 @@ class MainWindow(_WindowBase):  # noqa: F821 — _WindowBase is QMainWindow when
         if self.preview_win is not None:
             self.preview_win.video.setText("waiting for frames…")
 
-    # ── pop-out preview + virtual camera ──────────────────────────────
+    # ── pop-out preview + virtual camera ────────────────────────────
     def _toggle_popout(self) -> None:
         if self.preview_win is not None:
             self.preview_win.close()
@@ -1256,7 +1401,7 @@ class MainWindow(_WindowBase):  # noqa: F821 — _WindowBase is QMainWindow when
         else:
             self.status_label.setText("virtual camera stopped")
 
-    # ── Morphcast's own virtual camera driver (no OBS needed) ─────────────
+    # ── Morphcast's own virtual camera driver (no OBS needed) ───────
     def _refresh_vcam_status(self) -> None:
         try:
             status = vcam_status()
