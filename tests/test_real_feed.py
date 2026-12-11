@@ -18,7 +18,7 @@ import numpy as np
 
 from morphcast.engines.lightweight import LightweightEngine
 from morphcast.lipsync import LipSyncGuard
-from morphcast.segmentation import PersonMatte
+from morphcast.segmentation import MATTE_SOURCE, PersonMatte
 from morphcast.stages import Frame
 
 
@@ -86,3 +86,39 @@ def test_webcam_black_frame_detector():
     assert WebcamSource._is_black(black)
     assert not WebcamSource._is_black(dark_room)     # a dark room is not "dead"
     assert not WebcamSource._is_black(normal)
+
+
+# ── reference-image conditioning ─────────────────────────────────────────
+# v1.7.1 field report: "why don't it swap character with my reference image" —
+# the reference was gated behind prompt != "original", so with the default
+# look a freshly picked reference changed NOTHING. These tests pin: the
+# reference applies on every look (including Original), and the Strength
+# slider actually controls it (0 = untouched camera picture).
+
+
+def _reference_image() -> np.ndarray:
+    # strongly saturated red reference — its palette must visibly recolour
+    return np.full((54, 96, 3), (30, 30, 210), np.uint8)   # BGR red
+
+
+def test_reference_applies_on_every_look_including_original():
+    eng = LightweightEngine(96, 54)
+    eng.set_reference(_reference_image())
+    frame = _passthrough_frame()
+    out = eng.transform(frame, "original", 0.9)
+    assert not np.array_equal(out.image, frame.image)   # reference took effect
+
+
+def test_reference_strength_zero_leaves_picture_untouched():
+    eng = LightweightEngine(96, 54)
+    eng.set_reference(_reference_image())
+    frame = _passthrough_frame()
+    out = eng.transform(frame, "original", 0.0)
+    assert np.array_equal(out.image, frame.image)       # slider 0 = no recolour
+
+
+def test_no_reference_keeps_original_byte_identical():
+    eng = LightweightEngine(96, 54)
+    frame = _passthrough_frame()
+    out = eng.transform(frame, "original", 0.9)
+    assert np.array_equal(out.image, frame.image)       # unpicked reference = off

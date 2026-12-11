@@ -160,8 +160,14 @@ class LightweightEngine(TransformEngine):
         else:
             scene_name, grade_id = "studio", "original"
 
-        if self._reference is not None and prompt != "original":
-            graded = palette_transfer(img, self._reference, matte=None)
+        if self._reference is not None:
+            # A reference image applies on EVERY look — including Original.
+            # It used to be gated behind `prompt != "original"`, so with the
+            # default look a freshly picked reference changed nothing at all
+            # and read as "the character swap doesn't work". Strength follows
+            # the UI slider (0 = no recolour, 1 = full palette replacement).
+            graded = palette_transfer(img, self._reference, matte=None,
+                                      strength=strength)
         else:
             graded = _grade(img, grade_id)
 

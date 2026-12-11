@@ -50,8 +50,7 @@ def _imread(path: str) -> np.ndarray | None:
     import zlib
     from io import BytesIO
 
-    try:
-        from PIL import Image  # optional
+    try:  # from PIL import Image  # optional
 
         with Image.open(path) as im:
             return np.asarray(im.convert("RGB"))[..., ::-1].copy()
@@ -127,6 +126,8 @@ def palette_transfer(person_bgr: np.ndarray, reference_bgr: np.ndarray,
     reference-conditioned render on a GPU.
     """
     palette = build_palette(reference_bgr, bins)
+    if strength <= 0:
+        return person_bgr          # slider at zero = untouched camera picture
     img = person_bgr.astype(np.float32) / 255.0
     luma = _luma(img)
     idx = np.clip((luma * bins).astype(int), 0, bins - 1)
