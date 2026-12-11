@@ -15,6 +15,7 @@ Usage
   python scripts/download_models.py --tier gguf            # quantised Lucy+Qwen
   python scripts/download_models.py --tier keyframe        # full fp16 editors
   python scripts/download_models.py --tier all
+  python scripts/download_models.py --all                  # same as --tier all
   python scripts/download_models.py --for-engine rival-rt  # just what it needs
   python scripts/download_models.py --tier gguf --quant Q8_0
   python scripts/download_models.py --tier realtime --root ./models  # offline reuse
@@ -82,7 +83,7 @@ class Entry:
         return pat.format(quant=quant) if "{quant}" in pat else pat
 
 
-# ── the weight sources (repo ids verified Dec 2026) ──────────────
+# ── the weight sources (repo ids verified Dec 2026) ──────────────────
 ENTRIES: dict[str, Entry] = {
     # diffusers layout; fp16-variant subset only (engine passes variant="fp16")
     "sd-turbo": Entry(
@@ -135,7 +136,7 @@ ENGINE_TO_KEYS: dict[str, list[str]] = {
 }
 
 
-# ── status: what actually landed on disk? ──────────────────────
+# ── status: what actually landed on disk? ──────────────────────────
 def hub_cache_dir() -> Path:
     """Mirror huggingface_hub's cache resolution without importing it.
 
@@ -325,6 +326,8 @@ def main(argv: list[str] | None = None) -> int:
                              "if anything in the selected scope is missing")
     parser.add_argument("--tier", choices=sorted(TIERS), default=None,
                         help="which bundle to download (default: realtime)")
+    parser.add_argument("--all", action="store_true", dest="all_tier",
+                        help="same as --tier all (every model, ~120 GB)")
     parser.add_argument("--for-engine", choices=sorted(ENGINE_TO_KEYS), default=None,
                         help="download exactly what one engine needs")
     parser.add_argument("--quant", default=None,
@@ -344,6 +347,9 @@ def main(argv: list[str] | None = None) -> int:
                         help="ignore any configured mirror and use official repos only")
     parser.add_argument("--dry-run", action="store_true", help="list what would be downloaded")
     args = parser.parse_args(argv)
+
+    if args.all_tier:
+        args.tier = "all"          # --all alias → --tier all
 
     if args.mirror_owner:
         cli_override(args.mirror_owner)
