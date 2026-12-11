@@ -65,7 +65,7 @@ else:
             pass
 
 
-# ── weights-on-disk status for the MODEL panel ──────────────────────
+# ────────────────────────────────────────────── (28 total: 2 leading + 26 trailing) ── weights-on-disk status for the MODEL panel ───────────────────────────
 _DL_MOD = None   # cached scripts/download_models.py module
 
 # Engines that run from EITHER of these weight bundles: GGUF for smaller
@@ -966,7 +966,7 @@ class MainWindow(_WindowBase):  # noqa: F821 — _WindowBase is QMainWindow when
 
         self.setCentralWidget(root)
 
-        # ── toolbar ───────────────────────────────────────────────
+        # ── toolbar ───────────────────────────────────────────────────
         bar = self.statusBar()
         self.status_label = QLabel("ready")
         self.fps_label = QLabel("")
@@ -1059,7 +1059,7 @@ class MainWindow(_WindowBase):  # noqa: F821 — _WindowBase is QMainWindow when
             QTimer.singleShot(1900, lambda: self.model_combo.setCurrentIndex(2))
             QTimer.singleShot(2600, self._selftest_finish)
 
-    # ── actions ─────────────────────────────────────────────────────
+    # ── actions ───────────────────────────────────────────────────────
     def _request_load(self) -> None:
         engine_id = self.model_combo.currentData()
         self.load_btn.setEnabled(False)
@@ -1245,7 +1245,7 @@ class MainWindow(_WindowBase):  # noqa: F821 — _WindowBase is QMainWindow when
         self.ref_thumb.setPixmap(pixmap.scaledToWidth(260, Qt.SmoothTransformation))
         self.ref_clear.setEnabled(True)
 
-    # ── lip sync ─────────────────────────────────────────────────
+    # ── lip sync ─────────────────────────────────────────────────────
     def _toggle_lipsync(self, enabled: bool) -> None:
         self.worker.lipSyncChanged.emit(enabled)
 
@@ -1293,7 +1293,7 @@ class MainWindow(_WindowBase):  # noqa: F821 — _WindowBase is QMainWindow when
         if selector is not None:
             self.worker.micChanged.emit(str(selector))
 
-    # ── license (time lock + one-device binding) ───────────────
+    # ── license (time lock + one-device binding) ──────────────────
     def _activate_license(self) -> None:
         key = self.license_input.toPlainText().strip()
         if not key:
@@ -1343,7 +1343,7 @@ class MainWindow(_WindowBase):  # noqa: F821 — _WindowBase is QMainWindow when
         QApplication.clipboard().setText(self._license_status.device_id)
         self.status_label.setText("device id copied — send it to the issuer for a bound key")
 
-    # ── latency calculator ────────────────────────────────────────
+    # ── latency calculator ────────────────────────────────────────────
     def _save_latency_report(self) -> None:
         from PySide6.QtWidgets import QFileDialog
 
@@ -1355,7 +1355,7 @@ class MainWindow(_WindowBase):  # noqa: F821 — _WindowBase is QMainWindow when
         self.worker._report_path = path   # consumed inside the worker's next tick
         self.status_label.setText("saving latency report…")
 
-    # ── preview ─────────────────────────────────────────────────
+    # ── preview ─────────────────────────────────────────────────────
     def _show_frame(self, image: np.ndarray) -> None:
         self._last_frame = image
         if self.preview_win is not None:            # video lives in the pop-out
@@ -1396,7 +1396,7 @@ class MainWindow(_WindowBase):  # noqa: F821 — _WindowBase is QMainWindow when
         if self.preview_win is not None:
             self.preview_win.video.setText("waiting for frames…")
 
-    # ── pop-out preview + virtual camera ────────────────────────
+    # ── pop-out preview + virtual camera ────────────────────────────
     def _toggle_popout(self) -> None:
         if self.preview_win is not None:
             self.preview_win.close()
