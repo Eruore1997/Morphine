@@ -83,10 +83,28 @@ class WebcamSource:
                 # DirectShow on Windows: opens faster than the MSMF default
                 # AND its device order matches the DirectShow names listed in
                 # the SOURCE panel, so "1: Logitech ..." really is index 1.
-                self._cap = cv2.VideoCapture(self.index, camera_backend())
-                self._cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)
-                self._cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)
-                self._cap.set(cv2.CAP_PROP_FPS, self.fps)
+                # Some devices/drivers only cooperate with another backend,
+                # so fall through DSHOW → MSMF → CAP_ANY before giving up.
+                backends = [camera_backend()]
+                for other in (cv2.CAP_DSHOW, cv2.CAP_MSMF, cv2.CAP_ANY):
+                    if other not in backends:
+                        backends.append(other)
+                cap = None
+                for backend in backends:
+                    candidate = cv2.VideoCapture(self.index, backend)
+                    candidate.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)
+                    candidate.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)
+                    candidate.set(cv2.CAP_PROP_FPS, self.fps)
+                    if candidate.isOpened():
+                        cap = candidate
+                        break
+                    candidate.release()
+                if cap is None:
+                    # nothing opened — hand back a closed capture on the
+                    # primary backend so the frame loop reports the failure
+                    # cleanly instead of crashing
+                    cap = cv2.VideoCapture(self.index, backends[0])
+                self._cap = cap
             else:
                 self._cap = cv2.VideoCapture(self.index)
         return self._cap
@@ -112,7 +130,7 @@ class OBSVirtualCamSource(WebcamSource):
         super().__init__(index=index, **kwargs)
 
 
-# ── camera discovery: (index, human-readable name) pairs ─────────────────
+# ── camera discovery: (index, human-readable name) pairs ─────────────
 
 def camera_backend() -> int:
     """OpenCV backend used for local camera indices.
