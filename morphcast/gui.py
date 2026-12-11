@@ -23,7 +23,7 @@ import numpy as np
 
 from . import __version__ as APP_VERSION
 from .config import PipelineConfig, looks_table
-from .capture import camera_devices
+from .capture import camera_devices, is_virtual_camera
 from .engines import ENGINE_INFO, LightweightEngine, build_engine
 from .latency import LatencyMonitor
 from .licensing import build_default_gate
@@ -644,13 +644,20 @@ class MainWindow(_WindowBase):  # noqa: F821 — _WindowBase is QMainWindow when
             print("[morphcast] cameras on this machine: "
                   + "  ·  ".join(f"{i}: {n}" for i, n in devices), flush=True)
         if not selftest and self.source_combo.count() > 1:
-            # the app's point is webcam in → transformed out: preselect the
-            # configured camera, else the first entry. Only CI selftests stay
-            # on Synthetic (CI machines have no camera). If the preselected
-            # camera then fails, the user sees the NO CAMERA FRAMES panel —
-            # the synthetic demo is never silently chosen for them.
+            # the app's point is webcam in → transformed out. Preselect the
+            # configured camera — unless it is one of the virtual devices
+            # (NDI / LiveSwap / OBS / …) whose drivers also break DirectShow —
+            # else the first HARDWARE camera (Logitech, Integrated, …).
+            # Only CI selftests stay on Synthetic. If the preselected camera
+            # then fails, the user sees the NO CAMERA FRAMES panel — the
+            # synthetic demo is never silently chosen for them.
             prefer = self.source_combo.findData(f"cam:{self.cfg.camera_index}")
-            self.source_combo.setCurrentIndex(prefer if prefer > 0 else 1)
+            if prefer > 0 and not is_virtual_camera(self.source_combo.itemText(prefer)):
+                self.source_combo.setCurrentIndex(prefer)
+            else:
+                physical = next((i for i in range(1, self.source_combo.count())
+                                 if not is_virtual_camera(self.source_combo.itemText(i))), None)
+                self.source_combo.setCurrentIndex(physical if physical is not None else 1)
 
         left.addWidget(section("MODEL"))
         self.model_combo = QComboBox()
