@@ -19,9 +19,11 @@ List cameras and pick one (device names from DirectShow on Windows):
 OBS over network (cloud GPU box):
     python -m morphcast --headless --source webcam --output mjpeg --mjpeg-port 8081
 
-Cloud GPU pulls your laptop's camera (laptop runs scripts/publish_camera.py):
-    python -m morphcast --headless --source url:http://laptop-ip:8080/stream.mjpeg \
-        --engine rival-rt --output mjpeg --mjpeg-port 8081
+Cloud GPU box runs the model, this machine keeps camera + output:
+    python -m morphcast.cloud_worker --engine rival-rt --token SECRET     # on the GPU box
+    python -m morphcast --headless --engine rival-rt --compute cloud \
+        --cloud-endpoint http://box-ip:8090 --cloud-token SECRET --output virtualcam
+
 """
 
 from __future__ import annotations
@@ -30,8 +32,9 @@ import argparse
 import time
 from pathlib import Path
 
-from .config import PipelineConfig, looks_table
+from .config import EngineConfig, PipelineConfig, looks_table
 from .engines import ENGINE_INFO, LightweightEngine, build_engine
+from .gpu_route import check_token, local_gpu_info, resolve
 from .latency import LatencyMonitor
 from .licensing import LicenseGate, LicenseStatus, build_default_gate
 from .lipsync import LipSyncGuard
@@ -57,8 +60,26 @@ def run_headless(args: argparse.Namespace, cfg: PipelineConfig, gate: LicenseGat
     if args.engine == "lightweight" or args.dry_run:
         engine = LightweightEngine(cfg.engine.width, cfg.engine.height)
     else:
-        engine = build_engine(args.engine, cfg.engine)
-        engine.load()
+        # where does the transform run? (auto: the cloud box wins only when it
+        # beats the local card, or when this machine has no GPU at all)
+        decision = resolve(cfg)
+        print(f"[morphcast] {decision.reason}")
+        if decision.target == "cloud":
+            from dataclasses import asdict
+
+            from .engines.remote import RemoteEngine
+
+            engine = RemoteEngine(
+                endpoint=cfg.cloud.endpoint, token=cfg.cloud.token,
+                worker_engine=args.worker_engine or args.engine,
+                engine_params={k: v for k, v in asdict(cfg.engine).items() if k != "engine"},
+                width=cfg.engine.width, height=cfg.engine.height,
+                timeout_s=cfg.cloud.timeout_s, load_timeout_s=cfg.cloud.load_timeout_s,
+                jpeg_quality=cfg.cloud.jpeg_quality)
+            engine.load()
+        else:
+            engine = build_engine(args.engine, cfg.engine)
+            engine.load()
 
     # reference image ("make me look like THIS")
     if args.reference:
@@ -240,6 +261,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--models-status", action="store_true",
                         help="show which model weights are on disk (sizes, partial "
                              "downloads, cache location), then exit")
+    parser.add_argument("--compute", default=None, choices=["auto", "local", "cloud"],
+                        help="where the transform runs: auto picks the stronger GPU "
+                             "(default), local = this computer, cloud = the GPU box")
+    parser.add_argument("--cloud-endpoint", default=None, metavar="URL",
+                        help="cloud worker base URL, e.g. http://box-ip:8090")
+    parser.add_argument("--cloud-token", default=None, metavar="SECRET",
+                        help="shared secret of the cloud worker (same --token as the worker)")
+    parser.add_argument("--worker-engine", default=None, choices=list(ENGINE_INFO),
+                        help="engine to run on the cloud box (default: same as --engine)")
+    parser.add_argument("--cloud-status", action="store_true",
+                        help="probe the local GPU + the cloud worker and print who would "
+                             "run the transform, then exit")
     parser.add_argument("--activate", default=None, metavar="KEY",
                         help="activate a license key (MC1.…); the app locks when no valid license is present")
     parser.add_argument("--license-status", action="store_true",
@@ -324,6 +357,26 @@ def main(argv: list[str] | None = None) -> int:
                   "swap on top of it (setup.bat fetches it automatically).")
         return code
 
+    if args.cloud_status:
+        cfg = PipelineConfig.load(args.config)
+        if args.cloud_endpoint:
+            cfg.cloud.endpoint = args.cloud_endpoint
+        if args.cloud_token:
+            cfg.cloud.token = args.cloud_token
+        local = local_gpu_info()
+        print(f"local gpu    : {local.describe() if local else 'none (CPU only)'}")
+        if not cfg.cloud.endpoint:
+            print("cloud worker: (no endpoint configured — set --cloud-endpoint or the "
+                  "CLOUD GPU panel; the box runs  python -m morphcast.cloud_worker)")
+        else:
+            ok, message = check_token(cfg.cloud.endpoint, cfg.cloud.token,
+                                      cfg.cloud.probe_timeout_s)
+            print(f"cloud worker : {'UP ' if ok else 'DOWN'} — {cfg.cloud.endpoint}")
+            print(f"               {message}")
+        decision = resolve(cfg)
+        print(f"\n{decision.reason}")
+        return 0
+
     # ── license gate: activation, status, audit export ───────────────────
     gate = build_default_gate()
     if args.activate:
@@ -387,6 +440,12 @@ def main(argv: list[str] | None = None) -> int:
         cfg.reference_image = args.reference
     if args.camera is not None:
         cfg.camera_index = args.camera
+    if args.compute:
+        cfg.cloud.compute = args.compute
+    if args.cloud_endpoint:
+        cfg.cloud.endpoint = args.cloud_endpoint
+    if args.cloud_token:
+        cfg.cloud.token = args.cloud_token
 
     if not args.headless and not args.dry_run:
         from .gui import run_gui

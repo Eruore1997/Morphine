@@ -4,7 +4,8 @@ Local desktop app: capture → matte → transform → lip guard → output.
 Pluggable transform engines (all local open weights), reference-image
 conditioning, lip-sync guard, virtual camera / MJPEG outputs, a latency
 calculator, and owner-signed time-limited license keys (one device at a
-time). No APIs, no accounts, no chat.
+time). Compute splits three ways: this computer, a self-hosted cloud GPU
+worker (morphcast.cloud_worker), or a hosted API — no accounts, no chat.
 """
 
-__version__ = "1.8.1"
+__version__ = "1.9.0"

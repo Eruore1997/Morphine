@@ -59,12 +59,34 @@ class MicConfig:
 
 
 @dataclass
+class CloudConfig:
+    """The rented GPU box running `python -m morphcast.cloud_worker`.
+
+    compute = auto | local | cloud:
+      auto  — probe both, the box wins when it has no local rival or ≥2 GB
+              more VRAM (an equal 4090 at home saves the hourly bill);
+      local — always this computer (the classic build);
+      cloud — always the box (falls back to local while it is unreachable).
+    """
+
+    compute: str = "auto"                # auto | local | cloud
+    endpoint: str = ""                   # http://<gpu-box>:8090 (worker base URL)
+    token: str = ""                      # shared secret — same --token as the worker
+    timeout_s: float = 4.0               # per-frame request timeout
+    load_timeout_s: float = 900.0        # first /load can download GBs of weights
+    probe_timeout_s: float = 2.5         # health probe (auto mode, Check button)
+    jpeg_quality: int = 85               # frame compression on the wire
+    prefer_cloud_margin_mb: int = 2048   # auto: cloud must beat local VRAM by this
+
+
+@dataclass
 class PipelineConfig:
     source: str = "webcam"               # webcam | synthetic
     camera_index: int = 0
     engine: EngineConfig = field(default_factory=EngineConfig)
     output: OutputConfig = field(default_factory=OutputConfig)
     mic: MicConfig = field(default_factory=MicConfig)
+    cloud: CloudConfig = field(default_factory=CloudConfig)
     # lip-sync guard: keep your real lips/eyes in every transformed frame
     lip_sync: bool = True
     preserve_eyes: bool = True
@@ -83,6 +105,8 @@ class PipelineConfig:
                     cfg.output = OutputConfig(**{**asdict(cfg.output), **value})
                 elif key == "mic" and isinstance(value, dict):
                     cfg.mic = MicConfig(**{**asdict(cfg.mic), **value})
+                elif key == "cloud" and isinstance(value, dict):
+                    cfg.cloud = CloudConfig(**{**asdict(cfg.cloud), **value})
                 elif hasattr(cfg, key):
                     setattr(cfg, key, value)
         return cfg
