@@ -26,6 +26,7 @@ from .config import PipelineConfig, looks_table
 from .capture import camera_devices, is_virtual_camera
 from .engines import ENGINE_INFO, LightweightEngine, build_engine
 from .faceswap import ReferenceFaceSwap
+from .gpu_route import check_token, resolve
 from .latency import LatencyMonitor
 from .licensing import build_default_gate
 from .output import build_output, vcam_status
@@ -36,7 +37,7 @@ try:
     from PySide6.QtCore import QObject, Qt, QThread, QTimer, Signal
     from PySide6.QtGui import QImage, QKeySequence, QPixmap, QShortcut
     from PySide6.QtWidgets import (
-        QApplication, QCheckBox, QComboBox, QHBoxLayout, QLabel,
+        QApplication, QCheckBox, QComboBox, QHBoxLayout, QLabel, QLineEdit,
         QMainWindow, QPlainTextEdit, QPushButton, QScrollArea, QSlider,
         QStatusBar, QVBoxLayout, QWidget,
     )
@@ -318,6 +319,8 @@ class Worker(_WorkerBase):
     micChanged = _SignalBase(str)                      # mic selector: "off" | "default" | device index
     sourceRequested = _SignalBase(str)                 # source id — switches LIVE while running
     faceSwapChanged = _SignalBase(bool)                # reference-photo face swap on/off
+    cloudChecked = _SignalBase(str)                    # CLOUD GPU Check-button answer
+    cloudProbeDone = _SignalBase()                     # re-enable the Check button
 
     def __init__(self, cfg: PipelineConfig) -> None:
         super().__init__()
@@ -442,15 +445,39 @@ class Worker(_WorkerBase):
 
     def on_load(self, engine_id: str, quantization: str, low_vram: bool, model_id: str) -> None:
         try:
-            self.statusChanged.emit(f"loading {ENGINE_INFO[engine_id].label}…")
             cfg = self.cfg.engine
             cfg.engine = engine_id
             cfg.quantization = quantization
             cfg.low_vram = low_vram
             cfg.model_id = model_id
-            engine = build_engine(engine_id, cfg)
-            engine.on_status = self.statusChanged.emit
-            engine.load()
+            # where does the transform run? auto probes both machines and picks
+            # the stronger GPU; the cloud box wraps the SAME engine id — only
+            # the transport changes (frames over the wire instead of CUDA calls)
+            decision = resolve(self.cfg)
+            if decision.probed:
+                self.statusChanged.emit(decision.reason)
+            if decision.target == "cloud":
+                from dataclasses import asdict
+
+                from .engines.remote import RemoteEngine
+
+                self.statusChanged.emit(
+                    f"loading {ENGINE_INFO[engine_id].label} on the cloud GPU box…")
+                engine = RemoteEngine(
+                    endpoint=self.cfg.cloud.endpoint, token=self.cfg.cloud.token,
+                    worker_engine=engine_id,
+                    engine_params={k: v for k, v in asdict(cfg).items() if k != "engine"},
+                    width=cfg.width, height=cfg.height,
+                    timeout_s=self.cfg.cloud.timeout_s,
+                    load_timeout_s=self.cfg.cloud.load_timeout_s,
+                    jpeg_quality=self.cfg.cloud.jpeg_quality)
+                engine.on_status = self.statusChanged.emit
+                engine.load()
+            else:
+                self.statusChanged.emit(f"loading {ENGINE_INFO[engine_id].label}…")
+                engine = build_engine(engine_id, cfg)
+                engine.on_status = self.statusChanged.emit
+                engine.load()
             if self.reference_path and getattr(engine, "supports_reference", False):
                 from .reference import load_reference
 
@@ -458,7 +485,8 @@ class Worker(_WorkerBase):
                 if ref is not None:
                     engine.set_reference(ref)
             self.engine = engine  # old engine is dropped and garbage-collected
-            self.statusChanged.emit(f"{ENGINE_INFO[engine_id].label} loaded")
+            where = "cloud GPU box" if decision.target == "cloud" else "this computer"
+            self.statusChanged.emit(f"{ENGINE_INFO[engine_id].label} loaded ({where})")
         except Exception as exc:  # noqa: BLE001
             self.statusChanged.emit(f"load failed: {exc}")
         finally:
@@ -821,6 +849,38 @@ class MainWindow(_WindowBase):  # noqa: F821 — _WindowBase is QMainWindow when
         self.load_btn = QPushButton("Load model")
         left.addWidget(self.load_btn)
 
+        left.addWidget(section("CLOUD GPU"))
+        self.compute_combo = QComboBox()
+        for mode, label in (("auto", "Auto — pick the stronger GPU"),
+                            ("local", "This computer"),
+                            ("cloud", "Cloud GPU box")):
+            self.compute_combo.addItem(label, mode)
+        self.compute_combo.setCurrentIndex({"auto": 0, "local": 1, "cloud": 2}.get(cfg.cloud.compute, 0))
+        left.addWidget(self.compute_combo)
+        self.cloud_endpoint = QLineEdit()
+        self.cloud_endpoint.setPlaceholderText("cloud box URL — http://gpu-box-ip:8090")
+        if cfg.cloud.endpoint:
+            self.cloud_endpoint.setText(cfg.cloud.endpoint)
+        left.addWidget(self.cloud_endpoint)
+        self.cloud_token = QLineEdit()
+        self.cloud_token.setPlaceholderText("shared secret (same --token as the worker)")
+        self.cloud_token.setEchoMode(QLineEdit.Password)
+        if cfg.cloud.token:
+            self.cloud_token.setText(cfg.cloud.token)
+        left.addWidget(self.cloud_token)
+        cloud_row = QHBoxLayout()
+        self.cloud_check_btn = QPushButton("Check")
+        self.cloud_check_btn.setObjectName("stop")
+        cloud_row.addWidget(self.cloud_check_btn)
+        cloud_row.addStretch(1)
+        left.addLayout(cloud_row)
+        self.cloud_label = QLabel(
+            "offload the heavy model to a rented GPU box — this computer keeps the "
+            "camera, lip sync and output. The box runs:  python -m morphcast.cloud_worker")
+        self.cloud_label.setObjectName("info")
+        self.cloud_label.setWordWrap(True)
+        left.addWidget(self.cloud_label)
+
         left.addWidget(section("LOOK"))
         self.look_combo = QComboBox()
         for look_id, look in looks_table().items():
@@ -998,6 +1058,12 @@ class MainWindow(_WindowBase):  # noqa: F821 — _WindowBase is QMainWindow when
         # -- wiring ----------------------------------------------------
         self.thread.start()
         self.load_btn.clicked.connect(self._request_load)
+        self.compute_combo.currentIndexChanged.connect(self._apply_compute)
+        self.cloud_endpoint.editingFinished.connect(self._apply_cloud_endpoint)
+        self.cloud_token.editingFinished.connect(self._apply_cloud_token)
+        self.cloud_check_btn.clicked.connect(self._probe_cloud)
+        self.worker.cloudChecked.connect(self.cloud_label.setText)
+        self.worker.cloudProbeDone.connect(lambda: self.cloud_check_btn.setEnabled(True))
         self.start_btn.clicked.connect(self._toggle_start)
         self.source_combo.currentIndexChanged.connect(self._on_source_changed)
         self.model_combo.currentIndexChanged.connect(self._update_info)
@@ -1114,11 +1180,14 @@ class MainWindow(_WindowBase):  # noqa: F821 — _WindowBase is QMainWindow when
         engine_id = self.model_combo.currentData() or "lightweight"
         if engine_id in ("lightweight", "lucy-api"):
             return
-        ready = self.weights_ready(engine_id)
+        # cloud mode: the BOX loads the weights — the local disk gate does not apply
+        cloud_mode = (self.compute_combo.currentData() or "auto") == "cloud"
+        ready = True if cloud_mode else self.weights_ready(engine_id)
         if ready is True:
             info = ENGINE_INFO.get(engine_id)
             label = info.label.split(" — ")[0] if info else engine_id
-            self.status_label.setText(f"auto-loading {label} (weights found on disk)…")
+            note = "weights on the cloud box" if cloud_mode else "weights found on disk"
+            self.status_label.setText(f"auto-loading {label} ({note})…")
             self.load_btn.setEnabled(False)
             self.load_btn.setText("Loading…")
             self.worker.loadRequested.emit(
@@ -1133,6 +1202,47 @@ class MainWindow(_WindowBase):  # noqa: F821 — _WindowBase is QMainWindow when
     def _load_done(self) -> None:
         self.load_btn.setEnabled(True)
         self.load_btn.setText("Load model")
+
+    # -- cloud GPU panel ----------------------------------------------------
+    def _apply_compute(self, index: int) -> None:
+        mode = self.compute_combo.itemData(index)
+        self.cfg.cloud.compute = mode or "auto"
+        hints = {
+            "auto": "auto: on Start the app probes the cloud box and this computer, "
+                    "then runs the transform on the stronger GPU",
+            "local": "this computer: nothing leaves the machine (the classic build)",
+            "cloud": "cloud GPU box: frames go to the worker over the wire — press "
+                     "Check to see who is listening",
+        }
+        self.cloud_label.setText(hints.get(self.cfg.cloud.compute, ""))
+
+    def _apply_cloud_endpoint(self) -> None:
+        self.cfg.cloud.endpoint = self.cloud_endpoint.text().strip()
+
+    def _apply_cloud_token(self) -> None:
+        self.cfg.cloud.token = self.cloud_token.text().strip()
+
+    def _probe_cloud(self) -> None:
+        """Check button: probe the GPU box off the UI thread."""
+        self._apply_cloud_endpoint()
+        self._apply_cloud_token()
+        endpoint = self.cfg.cloud.endpoint
+        if not endpoint:
+            self.cloud_label.setText(
+                "no endpoint yet — enter the cloud box URL (it runs "
+                "python -m morphcast.cloud_worker --engine rival-rt)")
+            return
+        self.cloud_check_btn.setEnabled(False)
+        self.cloud_label.setText(f"checking {endpoint} …")
+        token, timeout = self.cfg.cloud.token, self.cfg.cloud.probe_timeout_s
+
+        def work() -> None:
+            ok, msg = check_token(endpoint, token, timeout)
+            self.worker.cloudChecked.emit(("cloud box UP — " + msg) if ok
+                                          else ("cloud box DOWN — " + msg))
+            self.worker.cloudProbeDone.emit()
+
+        threading.Thread(target=work, daemon=True).start()
 
     def _on_source_changed(self, index: int) -> None:
         """SOURCE combo: the picked camera applies immediately, even mid-run."""
