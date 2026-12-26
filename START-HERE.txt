@@ -73,6 +73,16 @@ LICENSE (TEST BUILD - NONE NEEDED)
   * You can still check the gate anytime:
       python -m morphcast --license-status
 
+CLOUD GPU (NEW - OPTIONAL)
+  * Your computer too slow for the big models? Rent one (RunPod / Vast.ai),
+    open port 8090, and on that box run:
+      python -m morphcast.cloud_worker --engine rival-rt --token SECRET
+  * In the app: CLOUD GPU panel -> paste  http://<box-ip>:8090  + same
+    SECRET -> press Check -> pick "Auto - pick the stronger GPU".
+  * Auto mode probes both machines on Start and always runs the transform
+    on the stronger GPU. Got a new PC with a bigger card? It just wins -
+    nothing to reconfigure. Details: deploy\cloud-gpu.md
+
 WHERE MODELS LIVE
   * Weights are NOT in this folder. They are cached in your user profile:
       C:\Users\<you>\.cache\huggingface\hub

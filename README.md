@@ -39,7 +39,7 @@ edits at live speed. No single open-weight model does both today:
 
 - **StreamDiffusion (SD-Turbo)** restyles every frame at 20–40 fps (91 fps
   img2img on a 4090, paper-verified) but drifts on identity;
-- **Lucy Edit Dev** — Decart's own open-weight 5B editor — is
+- **Lucy Edit Dev 1.1** (the open-weights twin) is
   identity-true but renders an 81-frame clip per edit (seconds–minutes).
 
 **Rival RT composes them**: StreamDiffusion restyles per frame so the look
@@ -524,12 +524,21 @@ Config file: `python -m morphcast --config morphcast.json` (engine,
 quantization, resolution, fps, refresh interval, lip_sync, mic,
 reference_image).
 
-## Cloud GPU backup
+## Cloud GPU — offload the model, keep the camera
 
-Planned for the moment you give the go-ahead — camera stays with you, GPU
-work goes to a rented or second box, OBS consumes the transformed stream
-over MJPEG. Full instructions, the Dockerfile and the publish/pull scripts
-are in [deploy/cloud-gpu.md](deploy/cloud-gpu.md).
+Built in v1.9.0 as a first-class option in the CLOUD GPU panel: rent a GPU box
+(RunPod / Vast.ai / any NVIDIA rig), run `python -m morphcast.cloud_worker
+--engine rival-rt --token SECRET` on it, paste `http://<box>:8090` + the same
+secret into the app, and pick **Auto — pick the stronger GPU**. On Start the
+app probes both machines and runs the transform on the one with more VRAM —
+if you later get a computer with a bigger GPU, it simply wins the auto vote
+with zero reconfiguration. The cloud choice is per-load, never per-install:
+your camera, lip-sync guard, virtual camera and OBS output stay local, and a
+dropped connection degrades to passthrough frames instead of killing the stream.
+
+Full wire protocol, Docker, tunnel setup and cost notes are in
+[deploy/cloud-gpu.md](deploy/cloud-gpu.md). Quick check from the CLI:
+`python -m morphcast --cloud-status`.
 
 ## Architecture
 
@@ -576,6 +585,7 @@ latency monitor (camera read+age · mic age+buffer · per-stage · e2e p50/p95)
 | `LICENSE LOCKED [expired]` | The time the issuer gave has run out — paste a new key. `--license-status` shows the exact expiry. |
 | `LICENSE LOCKED [wrong_device]` | The key is bound to another machine. Send the issuer your device id (LICENSE panel → **Copy device id**). |
 | `LICENSE LOCKED [clock_rollback]` | System clock jumped backwards — set the correct date/time and activate again. |
+| Cloud box shows DOWN | Is the worker running on the box (`python -m morphcast.cloud_worker`)? Same token on both machines? Tunnel/port 8090 forwarded? `python -m morphcast --cloud-status` prints exactly which step failed. |
 
 ## Licenses at a glance
 
@@ -600,8 +610,10 @@ latency monitor (camera read+age · mic age+buffer · per-stage · e2e p50/p95)
    shield.
 4. **Persona memory.** Per-look LoRAs for consistent characters across sessions.
 5. **Lower-VRAM Lucy.** Deeper GGUF integration + multi-frame playback smoothing.
-6. **Cloud GPU mode go-live.** Everything is built (Docker, MJPEG in/out,
-   publish script) — flip it on when you say so.
+6. **Done — cloud GPU offload (v1.9.0).** The CLOUD GPU panel +
+   `morphcast.cloud_worker`: rent a box, Auto mode runs the transform on the
+   stronger GPU (yours or the rented one), frames degrade to passthrough
+   while the box is down. `deploy/cloud-gpu.md` has the full guide.
 7. **Hosted no-GPU version.** Reserved `lucy-api` slot + Lucy 2.0 API key;
    heartbeat endpoint upgrade for live concurrent-use enforcement.
 8. **Self-serve checkout (built, deploy when ready).** `issuer/server/` — a
