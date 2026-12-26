@@ -1,6 +1,11 @@
-# Morphcast on a cloud GPU — the "my laptop broke" (or "laptop too weak") backup.
+# Morphcast on a cloud GPU — two ways to use a rented box (or a spare rig):
 #
+# Mode 1 — the worker (desktop app's CLOUD GPU panel talks to it):
 #   docker build -t morphcast .
+#   docker run --gpus all -p 8090:8090 morphcast \
+#     python3 -m morphcast.cloud_worker --engine rival-rt --token <SECRET>
+#
+# Mode 2 — pull the camera over the network, serve the transformed stream:
 #   docker run --gpus all -p 8081:8081 morphcast
 #   # OBS → Media Source → http://<gpu-box>:8081/stream.mjpeg
 #
@@ -30,9 +35,9 @@ RUN pip3 install --no-cache-dir torch torchvision \
 COPY morphcast ./morphcast
 COPY scripts ./scripts
 
-EXPOSE 8081
+EXPOSE 8081 8090
 
-# Default: pull the camera over the network and serve the transformed stream.
-CMD ["python3", "-m", "morphcast", "--headless", \
-     "--source", "url:http://host.docker.internal:8080/stream.mjpeg", \
-     "--engine", "rival-rt", "--output", "mjpeg", "--mjpeg-port", "8081"]
+# Default: run the worker (Mode 1) — the laptop keeps camera/output and
+# offloads the transform here. Override for Mode 2 (full pipeline headless).
+CMD ["python3", "-m", "morphcast.cloud_worker", "--engine", "rival-rt", \
+     "--host", "0.0.0.0", "--port", "8090"]
