@@ -39,7 +39,7 @@ edits at live speed. No single open-weight model does both today:
 
 - **StreamDiffusion (SD-Turbo)** restyles every frame at 20–40 fps (91 fps
   img2img on a 4090, paper-verified) but drifts on identity;
-- **Lucy Edit Dev 1.1** (the open-weights twin) is
+- **Lucy Edit Dev** — Decart's own open-weight 5B editor — is
   identity-true but renders an 81-frame clip per edit (seconds–minutes).
 
 **Rival RT composes them**: StreamDiffusion restyles per frame so the look
@@ -581,11 +581,11 @@ latency monitor (camera read+age · mic age+buffer · per-stage · e2e p50/p95)
 | `CUDA out of memory` | Enable **Low VRAM mode**, switch quantization to **GGUF**, or run the quantised tier (`--tier gguf`). |
 | Engine load fails with `variant`/missing file | Re-run the downloader for that engine (`--for-engine …`); local dirs without fp16 variants fall back automatically. |
 | First model load is slow | Weights are being cached — subsequent loads are from disk. |
+| Cloud box shows DOWN | Is the worker running on the box (`python -m morphcast.cloud_worker`)? Same token on both machines? Tunnel/port 8090 forwarded? `python -m morphcast --cloud-status` prints exactly which step failed. |
 | `LICENSE LOCKED [missing]` | The app ships license-gated. Owner: run `setup.sh` (auto-bootstraps a dev license) or `issuer/licensectl.py keygen` + `issue`. Buyer: paste the key you received (`--activate <KEY>` or the LICENSE panel). |
 | `LICENSE LOCKED [expired]` | The time the issuer gave has run out — paste a new key. `--license-status` shows the exact expiry. |
 | `LICENSE LOCKED [wrong_device]` | The key is bound to another machine. Send the issuer your device id (LICENSE panel → **Copy device id**). |
 | `LICENSE LOCKED [clock_rollback]` | System clock jumped backwards — set the correct date/time and activate again. |
-| Cloud box shows DOWN | Is the worker running on the box (`python -m morphcast.cloud_worker`)? Same token on both machines? Tunnel/port 8090 forwarded? `python -m morphcast --cloud-status` prints exactly which step failed. |
 
 ## Licenses at a glance
 
