@@ -182,7 +182,7 @@ def ensure_segmenter_weights() -> bool:
     return path is not None
 
 
-# ── status: what actually landed on disk? ──────────────────────────────
+# ── status: what actually landed on disk? ──────────────────────────────────
 def hub_cache_dir() -> Path:
     """Mirror huggingface_hub's cache resolution without importing it.
 
