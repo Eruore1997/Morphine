@@ -90,7 +90,7 @@ if not defined PY (
     echo even when real Pythons are installed. Fix in one minute:
     echo.
     echo   1. Press Start, type:  manage app execution aliases   and open it
-    echo   2. Turn OFF the switches next to python.exe and python3.exe
+       echo   2. Turn OFF the switches next to python.exe and python3.exe
     echo   3. Run setup.bat again - it will find your real Python itself.
     echo.
   )
@@ -128,6 +128,32 @@ python -c "import numpy, cv2" || (
   pause
   exit /b 1
 )
+
+REM The diffusion engines (Lucy Edit / Qwen / Rival RT / LTX) need the
+REM diffusers stack. requirements.txt pins diffusers^>=0.38 because the
+REM LucyEditPipeline class first shipped there - older installs failed with
+REM "load failed: needs a recent diffusers" while every weight sat FOUND on
+REM disk (v1.9.1 field report). pip upgrades the libraries IN PLACE; the
+REM model weights in models\hf are never touched by this step.
+echo 3b/6 verifying diffusion-engine libraries
+python -c "import diffusers, transformers, accelerate" || (
+  echo.
+  echo The diffusion-engine libraries did not install cleanly. The Lucy Edit,
+  echo Qwen and Rival RT engines cannot load without them.
+  echo Fix: check your internet connection, then re-run setup.bat. Model
+  echo weights already in models\hf are NOT re-downloaded.
+  pause
+  exit /b 1
+)
+python -c "from diffusers import LucyEditPipeline" 2>nul || (
+  echo      diffusers lacks LucyEditPipeline ^(needs 0.38+^) - upgrading...
+  pip install -U "diffusers>=0.38"
+  python -c "from diffusers import LucyEditPipeline" || (
+    echo      WARNING: Lucy Edit will not load until diffusers 0.38+ installs.
+    echo      Qwen / Rival RT / LTX still work. Re-run setup.bat to retry.
+  )
+)
+python -c "import diffusers; print('     diffusers', diffusers.__version__, '- Lucy/Qwen/Rival engines ready to load')"
 
 REM Without torch EVERY diffusion engine fails to load ("load failed:
 REM No module named torch") and the GPU sits at 0% - the classic

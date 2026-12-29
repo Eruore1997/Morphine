@@ -13,13 +13,18 @@ pytest>=8                   # tests (tests/test_licensing.py, tests/test_latency
 # ── GPU engines (install on the NVIDIA rig; CUDA build of torch first) ──
 # pip install torch --index-url https://download.pytorch.org/whl/cu124
 #
-# Lucy Edit Dev (open weights) + LTX-Video:
-# diffusers>=0.36          # LucyEditPipeline; if missing, use:
-#                            pip install git+https://github.com/huggingface/diffusers
-# transformers accelerate
+# Lucy Edit Dev needs the Lucy integration, which first shipped in
+# diffusers 0.38 (LucyEditPipeline). Older installs fail with
+# "needs a recent diffusers" — re-run setup.bat, it upgrades in place
+# and never re-downloads model weights.
+diffusers>=0.38             # LucyEditPipeline + Wan/GGUF + Qwen Image Edit + LTX
+transformers>=4.46          # umt5-xxl (Lucy/Wan) + Qwen text encoders
+accelerate>=1.1             # enable_model_cpu_offload — the Low VRAM mode
+sentencepiece>=0.2          # T5 tokenizer backend
+gguf>=0.13                  # quantised DiT loading (lucy-gguf, qwen-gguf)
 
 # StreamDiffusion (per-frame realtime):
 # pip install git+https://github.com/cumulo-autumn/StreamDiffusion
 
-# ── Optional extras ──────────────────────────────────────────────────────
+# ── Optional extras ──────────────────────────────────────────────────────────────
 # torchao                  # fp8 weight-only quantization (Ada/Hopper GPUs)

@@ -22,7 +22,7 @@ done
 
 PYTHON="${PYTHON:-python3}"
 
-echo "── Morphcast installer ────────────────────────────────────────────"
+echo "── Morphcast installer ────────────────────────────────────────────────"
 if ! "$PYTHON" -c 'import sys; assert sys.version_info >= (3, 10)' 2>/dev/null; then
   echo "Python 3.10+ is required. Found: $($PYTHON --version 2>&1)"
   echo "Install it (e.g. sudo apt install python3.11-venv) and re-run."
@@ -39,6 +39,27 @@ pip install --upgrade pip wheel >/dev/null
 
 echo "3/6  installing core dependencies"
 pip install -r requirements.txt
+
+# ── 3b/6 diffusion-engine libraries ──────────────────────────────────
+# requirements.txt pins diffusers>=0.38 because LucyEditPipeline first
+# shipped there; older installs fail with "load failed: needs a recent
+# diffusers" while every weight sits FOUND on disk. pip upgrades the
+# libraries in place — model weights in models/hf are never touched.
+echo "3b/6 verifying diffusion-engine libraries"
+if ! python -c "import diffusers, transformers, accelerate" 2>/dev/null; then
+  echo "The diffusion-engine libraries did not install cleanly."
+  echo "The Lucy Edit, Qwen and Rival RT engines cannot load without them."
+  echo "Fix: check your internet connection, then re-run setup.sh."
+  echo "Model weights already in models/hf are NOT re-downloaded."
+  exit 1
+fi
+if ! python -c "from diffusers import LucyEditPipeline" 2>/dev/null; then
+  echo "     diffusers lacks LucyEditPipeline (needs 0.38+) — upgrading..."
+  pip install -U "diffusers>=0.38"
+  python -c "from diffusers import LucyEditPipeline" || \
+    echo "     WARNING: Lucy Edit will not load until diffusers 0.38+ installs. Qwen / Rival RT / LTX still work."
+fi
+python -c "import diffusers; print('     diffusers', diffusers.__version__, '- Lucy/Qwen/Rival engines ready to load')"
 
 if [ "$WITH_GPU" = "1" ]; then
   echo "4/6  installing CUDA torch (NVIDIA GPU)"
