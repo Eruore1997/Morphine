@@ -200,10 +200,11 @@ class LucyEditEngine(TransformEngine):
         # official recipe: Wan VAE stays fp32 — bf16 VAE output goes black
         from diffusers import AutoencoderKLWan
 
+        # dtype (not torch_dtype): deprecated spelling, FutureWarning noise
         vae = AutoencoderKLWan.from_pretrained(
-            self.model_id, subfolder="vae", torch_dtype=torch.float32)
+            self.model_id, subfolder="vae", dtype=torch.float32)
         self._pipe = pipeline_cls.from_pretrained(
-            self.model_id, vae=vae, torch_dtype=torch.bfloat16, **kwargs)
+            self.model_id, vae=vae, dtype=torch.bfloat16, **kwargs)
         if self.low_vram:
             self._pipe.enable_model_cpu_offload()
         else:

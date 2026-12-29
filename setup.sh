@@ -40,7 +40,7 @@ pip install --upgrade pip wheel >/dev/null
 echo "3/6  installing core dependencies"
 pip install -r requirements.txt
 
-# ── 3b/6 diffusion-engine libraries ──────────────────────────────────
+# ── 3b/6 diffusion-engine libraries ───────────────────────────────
 # requirements.txt pins diffusers>=0.38 because LucyEditPipeline first
 # shipped there; older installs fail with "load failed: needs a recent
 # diffusers" while every weight sits FOUND on disk. pip upgrades the
@@ -62,8 +62,11 @@ fi
 python -c "import diffusers; print('     diffusers', diffusers.__version__, '- Lucy/Qwen/Rival engines ready to load')"
 
 if [ "$WITH_GPU" = "1" ]; then
-  echo "4/6  installing CUDA torch (NVIDIA GPU)"
-  pip install torch --index-url https://download.pytorch.org/whl/cu124
+  echo "4/6  installing CUDA torch + torchvision (NVIDIA GPU)"
+  # torchvision from the SAME index: diffusers 0.38+ warns
+  # "'CLIPImageProcessor' requires torchvision (not installed)" without it,
+  # and a CPU torchvision mixed with CUDA torch breaks both.
+  pip install torch torchvision --index-url https://download.pytorch.org/whl/cu124
 else
   echo "4/6  skipping CUDA torch (re-run with --with-gpu for diffusion engines)"
 fi
