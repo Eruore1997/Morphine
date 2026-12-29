@@ -141,3 +141,86 @@ def test_camera_opens_uses_silence_wrapper():
 
     src = inspect.getsource(capture.camera_opens)
     assert "_silent_opencv" in src
+
+
+# ── 5. v1.9.3: the installer-window report ──────────────────────────────
+# Field screenshot (setup.bat → first pipeline load): "'CLIPImageProcessor'
+# requires torchvision (not installed)" × several, local_dir_use_symlinks and
+# torch_dtype deprecation warnings, a fetch stalled at "0/5 [00:00<?, ?it/s]",
+# then the window closed with no traceback. Pinned here:
+
+def test_setup_installs_torchvision_next_to_torch():
+    """v1.9.2 installed CUDA torch ALONE — diffusers 0.38+ then warns
+    "'CLIPImageProcessor' requires torchvision (not installed)" and falls
+    back to PIL processors. torchvision must come from the SAME cu124 index
+    as torch (a CPU torchvision mixed with CUDA torch breaks both)."""
+    bat = (REPO / "setup.bat").read_text(encoding="utf-8", errors="replace")
+    assert "pip install torch torchvision --index-url https://download.pytorch.org/whl/cu124" in bat
+    sh = (REPO / "setup.sh").read_text(encoding="utf-8", errors="replace")
+    assert "pip install torch torchvision --index-url https://download.pytorch.org/whl/cu124" in sh
+    req = (REPO / "requirements.txt").read_text(encoding="utf-8", errors="replace")
+    assert "pip install torch torchvision" in req
+
+
+def test_from_pretrained_sites_use_dtype_not_torch_dtype():
+    """The torch_dtype spelling is deprecated (FutureWarning filled the
+    installer window and buried real errors). diffusers ≥ 0.36 from_pretrained
+    takes dtype; from_single_file KEEPS torch_dtype — current diffusers still
+    takes the old kwarg there."""
+    import inspect
+
+    from morphcast.engines import ltx_engine, qwen_edit, streamdiffusion_engine
+    from morphcast.engines.lucy_edit import LucyEditEngine
+
+    fresh = (
+        inspect.getsource(LucyEditEngine.load)
+        + inspect.getsource(qwen_edit.QwenEditEngine.load)
+        + inspect.getsource(streamdiffusion_engine.StreamDiffusionEngine.load)
+    )
+    assert "torch_dtype=" not in fresh, \
+        "from_pretrained sites must use dtype= (the old spelling is deprecated)"
+    assert "dtype=" in fresh
+    # the single-file path is still there and still on the old kwarg on purpose
+    ltx_src = inspect.getsource(ltx_engine.LTXEngine.load)
+    assert "from_single_file" in ltx_src
+    assert "torch_dtype=dtype" in ltx_src
+
+
+def test_streamdiffusion_loads_local_first_without_safety_checker():
+    """The '0/5' fetch happened at LOAD time — diffusers pulled missing
+    components from the Hub mid-load and stalled on a rate-limited line.
+    The engine must try the on-disk fp16 subset first (setup finished ⇒
+    network unplugged) and never pull the safety checker into a realtime
+    20-40 fps loop."""
+    import inspect
+
+    from morphcast.engines import streamdiffusion_engine
+
+    src = inspect.getsource(streamdiffusion_engine.StreamDiffusionEngine.load)
+    assert "local_files_only=True" in src, "first attempt must be the local disk"
+    assert "safety_checker=None" in src
+    assert "requires_safety_checker=False" in src
+
+
+def test_main_installs_crash_log(tmp_path, monkeypatch):
+    """'It closed while loading' with no traceback: native crashes (torch/Qt
+    access violations) print nothing by default. __main__ must enable
+    faulthandler + excepthooks into <app>/morphcast.log."""
+    src = (REPO / "morphcast" / "__main__.py").read_text(encoding="utf-8")
+    assert "faulthandler" in src and "enable" in src
+    assert "morphcast.log" in src
+
+    import morphcast.__main__ as entry
+
+    log_path = tmp_path / "morphcast.log"
+    monkeypatch.setattr(entry, "LOG_PATH", log_path)
+    entry.install_crash_log()
+    header = log_path.read_text(encoding="utf-8")
+    assert "morphcast" in header
+    assert "=====" in header
+    # both hooks are live after install
+    import sys
+    import threading
+
+    assert callable(sys.excepthook)
+    assert callable(threading.excepthook)

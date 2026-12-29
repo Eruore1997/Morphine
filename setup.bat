@@ -158,7 +158,10 @@ python -c "import diffusers; print('     diffusers', diffusers.__version__, '- L
 REM Without torch EVERY diffusion engine fails to load ("load failed:
 REM No module named torch") and the GPU sits at 0% - the classic
 REM "nothing loads" report. Detect the NVIDIA GPU via nvidia-smi and
-REM install the matching CUDA build automatically.
+REM install the matching CUDA build automatically. torchvision is
+REM installed FROM THE SAME index on purpose: diffusers 0.38+ warns
+REM "'CLIPImageProcessor' requires torchvision (not installed)" without
+REM it, and mixing a CPU torchvision with a CUDA torch breaks both.
 echo 4/6  GPU check ^(CUDA torch for the diffusion engines^)
 set CUDA_TORCH=0
 set "GPU_INFO="
@@ -176,9 +179,13 @@ if "%CUDA_TORCH%"=="0" (
 for /f "delims=" %%G in ('nvidia-smi --query-gpu=name^,memory.total --format^=csv^,noheader 2^>nul') do set "GPU_INFO=%%G"
 if not defined GPU_INFO set "GPU_INFO=NVIDIA GPU"
 echo      detected: %GPU_INFO%
-echo      installing CUDA torch - a ~2.5 GB download, one-time...
-pip install torch --index-url https://download.pytorch.org/whl/cu124
-python -c "import torch" 2>nul || echo      WARNING: torch is not importable yet - diffusion engines will fall back to the baseline until it installs cleanly. Re-run setup.bat to retry.
+echo      installing CUDA torch + torchvision - a ~2.5 GB download, one-time...
+pip install torch torchvision --index-url https://download.pytorch.org/whl/cu124
+python -c "import torch, torchvision" 2>nul || (
+  echo      CUDA stack did not import - retrying once...
+  pip install torch torchvision --index-url https://download.pytorch.org/whl/cu124
+)
+python -c "import torch, torchvision" 2>nul || echo      WARNING: torch/torchvision are not importable yet - diffusion engines will fall back to the baseline until they install cleanly. Re-run setup.bat to retry.
 echo      VRAM guide: 6-8 GB - StreamDiffusion realtime; 8-16 GB - Rival RT;
 echo                  12 GB+ - GGUF engines ^(tick Low VRAM for smaller cards^)
 :gpu_done
@@ -244,6 +251,7 @@ python -m morphcast
 if errorlevel 1 (
   echo.
   echo Morphcast exited with an error. Screenshot this window and report it.
+  if exist morphcast.log echo The crash log morphcast.log in this folder holds the full traceback - include it in the report.
 )
 pause
 exit /b 0
