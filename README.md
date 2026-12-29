@@ -341,11 +341,17 @@ Totals per install path:
 
 Check your own machine anytime: `python scripts/download_models.py --status`
 prints every model's state (FOUND / PARTIAL / MISSING), its real on-disk size
-and the exact cache location. That location is **outside the app folder**:
-default is `C:\Users\<you>\.cache\huggingface\hub` on Windows
-(`~/.cache/huggingface/hub` on Linux/macOS; move it with `HF_HOME`).
-So a ~1 GB app folder is a complete base install, not a broken one —
-the weights simply never live next to the code.
+and the exact cache location. That location is **inside the app folder**:
+`<app>\models\hf` on every OS (point it anywhere else with
+`MORPHCAST_MODELS_DIR`; a pre-set `HF_HOME`/`HF_HUB_CACHE` — Docker image,
+cloud worker — always wins and is never touched).
+
+Upgrading from an older build? On the first app start everything found in
+the old user-profile cache (`C:\Users\<you>\.cache\huggingface\hub`) is
+**moved** into `models\hf` — a rename on the same drive, instant, and never
+a re-download. Move it by hand instead with
+`python scripts/download_models.py --adopt`, and free leftover
+`*.incomplete` partial files with `--prune`.
 
 #### Your own Hugging Face mirror (survives upstream takedowns)
 
@@ -356,6 +362,11 @@ disappears, gets gated harder or rate-limits you — Morphcast supports a
 repos. Both the downloader and every engine resolve your mirror FIRST and
 fall back to the official repo automatically, so a partial mirror never
 breaks anything.
+
+Mirrors only apply to *new* machines: weights already finished under the
+official repo names are detected on disk and keep loading from there — a
+mirror never triggers a second copy of anything you already downloaded
+(v1.9.1 fix).
 
 One-time publishing, from a machine that already has the weights:
 
@@ -574,7 +585,8 @@ latency monitor (camera read+age · mic age+buffer · per-stage · e2e p50/p95)
 
 | Symptom | Fix |
 | --- | --- |
-| App folder is only ~1 GB — did the models download? | Probably not — but check, don't guess: `python scripts/download_models.py --status` (or `python -m morphcast --models-status`). It shows FOUND / PARTIAL / MISSING per model with real sizes and the cache path. Weights live in `C:\Users\<you>\.cache\huggingface\hub` (Windows) / `~/.cache/huggingface` (Linux/macOS), never inside the app folder — a ~1 GB folder is a complete base install and the Lightweight engine runs fine without any model. Missing weights: re-run `setup.bat` or `python scripts/download_models.py --tier all` (resumable). |
+| App folder looks small — did the models download? | Models live in `<app>\models\hf` (v1.9.1+; older builds used `C:\Users\<you>\.cache\huggingface\hub`, which the first v1.9.1 start moves in automatically). Check, don't guess: `python scripts/download_models.py --status` (or `python -m morphcast --models-status`) shows FOUND / PARTIAL / MISSING per model with real sizes and the exact folder. A ~1 GB app folder without `models\hf` is a complete baseline install and the Lightweight engine runs fine. Missing weights: re-run `setup.bat` or `python scripts/download_models.py --tier all` (resumable). |
+| After an update, setup started downloading everything again / disk filled up | v1.9.0 resolved weights through the mirror account first and treated your finished official-name cache as missing — fixed in v1.9.1: finished downloads are always skipped and partial ones resume in place, whichever name they were fetched under. To reclaim the space the double download ate: `python scripts/download_models.py --prune` (deletes `*.incomplete` partial files), then delete any duplicated `models--morphcam--*` folders it flags. |
 | `no microphone name matching "…"` | Run `python -m morphcast --list-mics` and copy the exact fragment; USB mics need a Refresh in the GUI. |
 | `Microphone support needs sounddevice` | `pip install sounddevice`; on Linux also `sudo apt install libportaudio2`. macOS: allow mic access in System Settings → Privacy → Microphone for your terminal/app. |
 | Mic listed but silent | Check OS privacy settings; some virtual cables need their driver app running. |
