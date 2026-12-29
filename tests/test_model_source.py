@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -29,11 +30,19 @@ from morphcast import model_source as ms
 
 @pytest.fixture(autouse=True)
 def _reset(tmp_path, monkeypatch):
-    """Fresh, empty mirror config for every test; json read from tmp only."""
+    """Fresh, empty mirror config + empty HF cache for every test.
+
+    Pinning HF_HUB_CACHE keeps the mirror-resolution tests hermetic even on
+    machines that already have weights in the default cache (where
+    official_weights_cached() would legitimately pin the official ids).
+    """
     monkeypatch.setenv("MORPHCAST_HF_MIRROR_OWNER", "")
     monkeypatch.setattr(ms, "_CLI_OWNER", None)
     monkeypatch.setattr(ms, "_CACHE", None)
     monkeypatch.setattr(ms, "config_paths", lambda: [tmp_path / "hf_mirror.json"])
+    monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path / "hub-cache"))
+    monkeypatch.delenv("HUGGINGFACE_HUB_CACHE", raising=False)
+    monkeypatch.delenv("HF_HOME", raising=False)
     yield
 
 
@@ -241,3 +250,153 @@ def test_find_cached_gguf_ignores_stubs_and_other_families(monkeypatch, tmp_path
 def test_find_cached_gguf_missing_cache_dir(monkeypatch, tmp_path):
     monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path / "does-not-exist"))
     assert ms.find_cached_gguf("Lucy-Edit") is None
+
+
+# ── official-cache guard: never re-download what is already on disk ───────
+
+def test_mirror_model_id_keeps_cached_official(monkeypatch, tmp_path):
+    """Weights for the OFFICIAL repo already cached -> the engine keeps the
+    official id; remapping to the mirror would start a full second download
+    (the v1.9.0 out-of-space bug)."""
+    snap = (Path(os.environ["HF_HUB_CACHE"]) / "models--stabilityai--sd-turbo"
+            / "snapshots" / "abc123")
+    snap.mkdir(parents=True)
+    (snap / "diffusion_pytorch_model.fp16.safetensors").write_bytes(b"0" * 2_000_000)
+    monkeypatch.setenv("MORPHCAST_HF_MIRROR_OWNER", "alice")
+    monkeypatch.setattr(ms, "_CACHE", None)
+    assert ms.official_weights_cached("stabilityai/sd-turbo")
+    assert ms.mirror_model_id(None, "stabilityai/sd-turbo") == "stabilityai/sd-turbo"
+    # the downloader mapping itself still points at the mirror
+    assert ms.mirror_repo_for("stabilityai/sd-turbo") == "alice/sd-turbo"
+
+
+def test_stub_or_missing_cache_still_uses_mirror(monkeypatch, tmp_path):
+    snap = (Path(os.environ["HF_HUB_CACHE"]) / "models--stabilityai--sd-turbo"
+            / "snapshots" / "abc123")
+    snap.mkdir(parents=True)
+    (snap / "README.md").write_bytes(b"0" * 100)      # stub, not weights
+    monkeypatch.setenv("MORPHCAST_HF_MIRROR_OWNER", "alice")
+    monkeypatch.setattr(ms, "_CACHE", None)
+    assert not ms.official_weights_cached("stabilityai/sd-turbo")
+    assert ms.mirror_model_id(None, "stabilityai/sd-turbo") == "alice/sd-turbo"
+
+
+# ── downloader: skip-if-complete + resume-in-place + prune ───────────────
+
+def _fake_hf_hub(monkeypatch, calls):
+    """Replace huggingface_hub.snapshot_download with a recorder."""
+    import types
+
+    fake = types.ModuleType("huggingface_hub")
+
+    def fake_download(**kwargs):
+        calls.append(kwargs)
+
+    fake.snapshot_download = fake_download
+    monkeypatch.setitem(sys.modules, "huggingface_hub", fake)
+
+
+def _seed_cache(cache: Path, repo_dir: str, name: str, mb: int) -> Path:
+    snap = cache / repo_dir / "snapshots" / "abc123"
+    snap.mkdir(parents=True, exist_ok=True)
+    f = snap / name
+    f.write_bytes(b"0" * (mb * 1_000_000))
+    return f
+
+
+def test_downloader_skips_finished_official_download(monkeypatch, tmp_path, capsys):
+    """The v1.9.0 bug: a finished OFFICIAL download was fetched AGAIN under
+    the mirror name. Now a complete copy means zero network calls."""
+    monkeypatch.setenv("MORPHCAST_HF_MIRROR_OWNER", "alice")
+    monkeypatch.setattr(ms, "_CACHE", None)
+    mod = load_dl()
+    monkeypatch.setattr(mod, "ensure_segmenter_weights", lambda: True)
+    calls: list[dict] = []
+    _fake_hf_hub(monkeypatch, calls)
+    _seed_cache(Path(os.environ["HF_HUB_CACHE"]), "models--stabilityai--sd-turbo",
+                "model_index.json", mb=2)
+
+    assert mod.main(["--tier", "realtime"]) == 0
+
+    assert calls == []                              # nothing fetched at all
+    assert "already on disk" in capsys.readouterr().out
+
+
+def test_downloader_skips_finished_mirror_download(monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv("MORPHCAST_HF_MIRROR_OWNER", "alice")
+    monkeypatch.setattr(ms, "_CACHE", None)
+    mod = load_dl()
+    monkeypatch.setattr(mod, "ensure_segmenter_weights", lambda: True)
+    calls: list[dict] = []
+    _fake_hf_hub(monkeypatch, calls)
+    _seed_cache(Path(os.environ["HF_HUB_CACHE"]), "models--alice--sd-turbo",
+                "model_index.json", mb=2)
+
+    assert mod.main(["--tier", "realtime"]) == 0
+    assert calls == []
+
+
+def test_downloader_resumes_mirror_copy_in_place(monkeypatch, tmp_path, capsys):
+    """A partial download under the mirror name continues there — it must not
+    fork a second copy under the official name."""
+    monkeypatch.setenv("MORPHCAST_HF_MIRROR_OWNER", "alice")
+    monkeypatch.setattr(ms, "_CACHE", None)
+    mod = load_dl()
+    monkeypatch.setattr(mod, "ensure_segmenter_weights", lambda: True)
+    calls: list[dict] = []
+    _fake_hf_hub(monkeypatch, calls)
+    _seed_cache(Path(os.environ["HF_HUB_CACHE"]), "models--alice--sd-turbo",
+                "model_index.json", mb=0)     # stub only -> not FOUND
+
+    assert mod.main(["--tier", "realtime"]) == 0
+
+    assert calls[0]["repo_id"] == "alice/sd-turbo"
+    assert "continuing the existing download" in capsys.readouterr().out
+
+
+def test_downloader_resumes_official_copy_despite_mirror(monkeypatch, tmp_path):
+    monkeypatch.setenv("MORPHCAST_HF_MIRROR_OWNER", "alice")
+    monkeypatch.setattr(ms, "_CACHE", None)
+    mod = load_dl()
+    monkeypatch.setattr(mod, "ensure_segmenter_weights", lambda: True)
+    calls: list[dict] = []
+    _fake_hf_hub(monkeypatch, calls)
+    _seed_cache(Path(os.environ["HF_HUB_CACHE"]), "models--stabilityai--sd-turbo",
+                "model_index.json", mb=0)
+
+    assert mod.main(["--tier", "realtime"]) == 0
+    assert calls[0]["repo_id"] == "stabilityai/sd-turbo"
+
+
+def test_downloader_prune_deletes_incomplete_blobs(monkeypatch, tmp_path, capsys):
+    mod = load_dl()
+    cache = Path(os.environ["HF_HUB_CACHE"])
+    blobs = cache / "models--stabilityai--sd-turbo" / "blobs"
+    blobs.mkdir(parents=True)
+    (blobs / "deadbeef.incomplete").write_bytes(b"0" * 5_000_000)
+    keep = _seed_cache(cache, "models--stabilityai--sd-turbo",
+                       "model_index.json", mb=1)
+
+    assert mod.main(["--prune"]) == 0
+
+    out = capsys.readouterr().out
+    assert not (blobs / "deadbeef.incomplete").exists()
+    assert keep.is_file()
+    assert f"{5_000_000 / 1e9:.2f} GB freed" in out
+
+
+def test_status_mentions_legacy_cache(monkeypatch, tmp_path, capsys):
+    """Weights still sitting in the old user-profile cache are reported, with
+    the --adopt / --prune way out."""
+    mod = load_dl()
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
+    monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
+    _seed_cache(tmp_path / "home" / ".cache" / "huggingface" / "hub",
+                "models--stabilityai--sd-turbo", "model_index.json", mb=2)
+
+    mod.main(["--status", "--tier", "realtime"])
+
+    out = capsys.readouterr().out
+    assert "still holds 1 model folder" in out
+    assert "--adopt" in out
