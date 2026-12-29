@@ -6,11 +6,54 @@ import math
 import os
 import sys
 import time
+from contextlib import contextmanager
 from typing import Iterator
 
 import numpy as np
 
 from .stages import Frame
+
+
+@contextmanager
+def _silent_opencv():
+    """Silence OpenCV's native videoio WARN/ERROR spew for a block.
+
+    v1.9.1 field report: with NDI x4 + LiveSwap + ArxNova + DroidCam
+    installed, camera enumeration (device x backend probes) printed dozens
+    of multi-line `VIDEOIO(DSHOW)... can't capture by index` / `index out
+    of bounds` lines at launch — noise that reads as "the app is broken".
+    The app reports camera failures itself with device-specific messages,
+    so the native lines are pure noise. Restores the previous level.
+    """
+    prev = None
+    try:
+        import cv2
+
+        if hasattr(cv2, "setLogLevel"):
+            prev = cv2.getLogLevel() if hasattr(cv2, "getLogLevel") else None
+            cv2.setLogLevel(getattr(cv2, "LOG_LEVEL_SILENT", 0))
+        else:  # older builds expose the logging module under cv2.utils
+            utils = getattr(getattr(cv2, "utils", None), "logging", None)
+            if utils is not None and hasattr(utils, "setLogLevel"):
+                prev = utils.getLogLevel() if hasattr(utils, "getLogLevel") else None
+                utils.setLogLevel(utils.LOG_LEVEL_SILENT)
+    except Exception:  # noqa: BLE001 — logging must never break capture
+        prev = None
+    try:
+        yield
+    finally:
+        if prev is not None:
+            try:
+                import cv2
+
+                if hasattr(cv2, "setLogLevel"):
+                    cv2.setLogLevel(prev)
+                else:
+                    utils = getattr(getattr(cv2, "utils", None), "logging", None)
+                    if utils is not None and hasattr(utils, "setLogLevel"):
+                        utils.setLogLevel(prev)
+            except Exception:  # noqa: BLE001
+                pass
 
 
 class SyntheticSource:
@@ -120,15 +163,16 @@ class WebcamSource:
                     if name in exclude:
                         continue            # this backend only made black frames
                     candidate = None
-                    try:
-                        candidate = cv2.VideoCapture(self.index, backend)
-                        candidate.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)
-                        candidate.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)
-                        candidate.set(cv2.CAP_PROP_FPS, self.fps)
-                    except Exception as exc:  # noqa: BLE001 — driver crash, try next backend
-                        print(f"[morphcast] camera {self.index}: backend "
-                              f"{name} raised {exc} — trying next", flush=True)
-                        candidate = None
+                    with _silent_opencv():
+                        try:
+                            candidate = cv2.VideoCapture(self.index, backend)
+                            candidate.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)
+                            candidate.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)
+                            candidate.set(cv2.CAP_PROP_FPS, self.fps)
+                        except Exception as exc:  # noqa: BLE001 — driver crash, try next backend
+                            print(f"[morphcast] camera {self.index}: backend "
+                                  f"{name} raised {exc} — trying next", flush=True)
+                            candidate = None
                     if candidate is not None and candidate.isOpened():
                         cap = candidate
                         self.backend_name = name
@@ -254,7 +298,7 @@ class OBSVirtualCamSource(WebcamSource):
         super().__init__(index=index, **kwargs)
 
 
-# ── camera discovery: (index, human-readable name) pairs ─────────────────
+# ── camera discovery: (index, human-readable name) pairs ─────────────
 
 # Known virtual-camera products whose drivers are notorious for breaking
 # DirectShow index capture (the user's machine had NDI x4 + LiveSwap +
@@ -350,21 +394,24 @@ def camera_opens(index: int, settle_s: float = 1.0) -> bool:
             backends.append(other)
     for backend in backends:
         try:
-            cap = cv2.VideoCapture(index, backend)
+            with _silent_opencv():
+                cap = cv2.VideoCapture(index, backend)
+                opened = cap.isOpened()
         except Exception:  # noqa: BLE001 — driver crash inside OpenCV: next backend
             continue
-        if not cap.isOpened():
+        if not opened:
             cap.release()
             continue
         try:
-            deadline = time.time() + settle_s
-            while time.time() < deadline:
-                ok, _frame = cap.read()
-                if ok:
-                    cap.release()
-                    note_working_backend(index, _backend_names().get(backend, str(backend)))
-                    return True
-                time.sleep(0.04)
+            with _silent_opencv():
+                deadline = time.time() + settle_s
+                while time.time() < deadline:
+                    ok, _frame = cap.read()
+                    if ok:
+                        cap.release()
+                        note_working_backend(index, _backend_names().get(backend, str(backend)))
+                        return True
+                    time.sleep(0.04)
         except Exception:  # noqa: BLE001 — a broken driver must not break listing
             pass
         cap.release()

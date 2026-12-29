@@ -83,7 +83,7 @@ class LucyEditEngine(TransformEngine):
         self._lock = threading.Lock()
         self._fallback = LightweightEngine(width, height)
 
-    # ── loading ───────────────────────────────────────────────────────────
+    # ── loading ───────────────────────────────────────────────────────
     @staticmethod
     def _valid_frames(n: int) -> int:
         """Wan VAE needs num_frames = 4k + 1 (81 is the model card value)."""
@@ -91,6 +91,20 @@ class LucyEditEngine(TransformEngine):
         if (n - 1) % 4 != 0:
             n = ((n - 1) // 4) * 4 + 1
         return n
+
+    @staticmethod
+    def _import_pipeline_class():
+        """Resolve LucyEditPipeline from the installed diffusers.
+
+        Module-level helper (tests simulate a missing integration without
+        torch or diffusers being present). The class first shipped in
+        diffusers 0.38 — see the ImportError guidance below, which is what
+        v1.9.1 machines actually hit: weights all FOUND on disk, engine
+        still refusing to load because diffusers predated the Lucy merge.
+        """
+        from diffusers import LucyEditPipeline
+
+        return LucyEditPipeline
 
     def _fp8_config(self):
         try:
@@ -145,12 +159,14 @@ class LucyEditEngine(TransformEngine):
         import torch
 
         try:
-            from diffusers import LucyEditPipeline
+            pipeline_cls = self._import_pipeline_class()
         except ImportError as exc:
             raise RuntimeError(
-                "LucyEditPipeline needs a recent diffusers (Lucy integration, "
-                "diffusers PR #12340): pip install -U diffusers, or "
-                "pip install git+https://github.com/huggingface/diffusers") from exc
+                "LucyEditPipeline is missing from this diffusers install — it "
+                "first shipped in diffusers 0.38. Fix WITHOUT touching the "
+                "weights: re-run setup.bat (upgrades diffusers in place, never "
+                "re-downloads models\\hf), or manually: "
+                "pip install -U \"diffusers>=0.38\"") from exc
 
         self.on_status(f"loading {self.model_id}…")
         kwargs: dict = {}
@@ -186,7 +202,7 @@ class LucyEditEngine(TransformEngine):
 
         vae = AutoencoderKLWan.from_pretrained(
             self.model_id, subfolder="vae", torch_dtype=torch.float32)
-        self._pipe = LucyEditPipeline.from_pretrained(
+        self._pipe = pipeline_cls.from_pretrained(
             self.model_id, vae=vae, torch_dtype=torch.bfloat16, **kwargs)
         if self.low_vram:
             self._pipe.enable_model_cpu_offload()
@@ -194,7 +210,7 @@ class LucyEditEngine(TransformEngine):
             self._pipe.to("cuda")
         self.on_status(f"{self.name} ready" + (f" ({self._load_note})" if self._load_note else ""))
 
-    # ── live loop ─────────────────────────────────────────────────────────
+    # ── live loop ─────────────────────────────────────────────────────
     def transform(self, frame: Frame, prompt: str, strength: float = 0.6) -> Frame:
         # strength is accepted for the shared engine signature; Lucy is
         # instruction-guided, so it has no per-frame diffusion strength
@@ -247,7 +263,7 @@ class LucyEditEngine(TransformEngine):
         # first edit still rendering — keep the loop alive on the baseline
         return self._fallback.transform(frame, prompt, strength)
 
-    # ── clip plumbing ─────────────────────────────────────────────────────
+    # ── clip plumbing ─────────────────────────────────────────────
     def _feed(self, image_bgr: np.ndarray) -> None:
         h, w = image_bgr.shape[:2]
         small = image_bgr if (h, w) == (self.RENDER_HEIGHT, self.RENDER_WIDTH) \
