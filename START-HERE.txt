@@ -84,13 +84,16 @@ CLOUD GPU (NEW - OPTIONAL)
     nothing to reconfigure. Details: deploy\cloud-gpu.md
 
 WHERE MODELS LIVE
-  * Weights are NOT in this folder. They are cached in your user profile:
-      C:\Users\<you>\.cache\huggingface\hub
+  * Weights live INSIDE this folder now:  models\hf\
+    (v1.9.1+ - the first app start MOVES anything still in the old
+    C:\Users\<you>\.cache\huggingface\hub into it; nothing re-downloads)
     Check status:
       python scripts\download_models.py --status
     Re-download / complete the full bundle:
       setup.bat                              (resumable, skips finished files)
       python scripts\download_models.py --tier all
+    Low on space after an interrupted download?
+      python scripts\download_models.py --prune   (deletes partial files)
 
 WHICH BUILD AM I RUNNING?
   * The window title shows it: "Morphcast v1.7.0". The console window

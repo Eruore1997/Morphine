@@ -78,9 +78,10 @@ fi
 
 echo
 echo "Done. Disk notes: this app folder (.venv + code) is about 1 GB without CUDA"
-echo "torch. Model weights do NOT live in this folder — they are cached in your"
-echo "user profile (~/.cache/huggingface/hub, or set HF_HOME); the status table"
-echo "above shows the exact location and what is present."
+echo "torch. Model weights live INSIDE this folder: models/hf/ — on first app"
+echo "start anything still in the old user-profile cache (~/.cache/huggingface)"
+echo "is moved in automatically, nothing is re-downloaded. Reclaim partial"
+echo "downloads with: python scripts/download_models.py --prune"
 echo "Activate and run:"
 echo "  source .venv/bin/activate"
 echo "  python -m morphcast                    # desktop app"

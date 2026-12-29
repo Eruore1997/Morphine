@@ -194,12 +194,14 @@ if errorlevel 1 (
 
 echo.
 echo Done. Disk notes: this app folder (.venv + code) is about 1 GB, plus ~2.5 GB
-echo CUDA torch when an NVIDIA GPU was detected. Model weights do NOT live in
-echo this folder - they are cached in your
-echo user profile, e.g.
-echo   C:\Users\YourName\.cache\huggingface\hub  ^(the status table above shows it^)
+echo CUDA torch when an NVIDIA GPU was detected. Model weights live INSIDE this
+echo folder now: models\hf\  - on the first app start of this version anything
+echo still in the old location (C:\Users\YourName\.cache\huggingface\hub) is
+echo MOVED in automatically, nothing is re-downloaded.
 echo The full 'all' tier is ~120 GB on disk across every engine. Interrupted
 echo downloads resume: just re-run setup.bat - finished files are skipped.
+echo Low on space? python scripts\download_models.py --prune deletes partial
+echo files; --adopt finishes the move by hand if the automatic one was skipped.
 echo Later sessions: double-click run.bat to start the app.
 echo.
 
