@@ -1,4 +1,4 @@
-MORPHCAST v1.7 - QUICK START (Windows)
+MORPHCAST v1.9 - QUICK START (Windows)
 ======================================
 
 WHAT YOU WILL SEE (v1.7)
@@ -48,6 +48,23 @@ INSTALL (once)
 
 EVERY DAY USE
   * Double-click run.bat in the morphcast folder.
+
+GETTING THE FIRST CHARACTER SWAP
+  * Pick a REFERENCE photo in the app (a picture of the character you
+    want to become). The CPU face swap puts that face on you instantly -
+    no model load, works on any machine. The status bar says
+    "face swap LIVE" when it is on you; "look straight at the camera"
+    just means it needs to see your face first.
+  * The LOOK presets (Neon Ronin, Golden Idol, ...) restyle the picture;
+    with a GPU engine loaded they are AI renders, not just colour.
+  * Press Load model to bring up the big engines (Rival RT / Lucy Edit
+    / Qwen). If it fails with "LucyEditPipeline is missing from this
+    diffusers install": simply re-run setup.bat. It upgrades diffusers
+    in place (0.38+ needed) and NEVER re-downloads the weights already
+    in models\hf. v1.9.1 installs shipped without the diffusers stack -
+    that was the "no swap" cause, fixed in v1.9.2.
+  * Camera list at launch shows driver warnings? v1.9.2 silences them;
+    the app reports real camera problems itself in plain English.
 
 IF IT SAYS "No usable Python 3.10+ was found"
   Your PC probably HAS Python - Windows just cannot see it. The Microsoft

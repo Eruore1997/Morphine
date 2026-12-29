@@ -353,6 +353,7 @@ class Worker(_WorkerBase):
         self._swap_announced = False           # "face swap LIVE" fires once
         self._swap_waiting_announced = False   # "look at the camera" fires once per gap
         self._swap_warned = False
+        self._no_ref_hinted = False            # one-time "pick a reference" tip
         if cfg.lip_sync:
             from .lipsync import LipSyncGuard
 
@@ -393,6 +394,15 @@ class Worker(_WorkerBase):
             self.output = build_output("virtualcam", {"virtualcam_device": self.cfg.output.virtualcam_device,
                                                       "fps": self.cfg.output.fps})
         self.statusChanged.emit("running")
+        if not self.reference_path and not self._no_ref_hinted:
+            # the single most common "no swap" report (v1.9.1 field report):
+            # Start with no reference photo and the default look shows the
+            # raw camera on purpose — say once what makes the swap visible
+            self._no_ref_hinted = True
+            self.statusChanged.emit(
+                "tip: pick a REFERENCE photo — the CPU face swap puts that "
+                "character's face on you instantly, no model needed; the "
+                "LOOK presets restyle everything else")
         self._timer = QTimer()
         self._timer.timeout.connect(self._tick)
         self._timer.start(max(16, int(1000 / self.cfg.engine.fps)))
@@ -488,7 +498,10 @@ class Worker(_WorkerBase):
             where = "cloud GPU box" if decision.target == "cloud" else "this computer"
             self.statusChanged.emit(f"{ENGINE_INFO[engine_id].label} loaded ({where})")
         except Exception as exc:  # noqa: BLE001
-            self.statusChanged.emit(f"load failed: {exc}")
+            hint = ("" if self.reference_path else
+                    " — meanwhile the CPU face swap works without any model: "
+                    "pick a REFERENCE photo")
+            self.statusChanged.emit(f"load failed: {exc}{hint}")
         finally:
             self.loadFinished.emit()
 
