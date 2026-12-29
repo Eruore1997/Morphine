@@ -98,6 +98,28 @@ def mirror_repo_for(official_repo: str) -> str | None:
     return None
 
 
+def official_weights_cached(repo_id: str) -> bool:
+    """True when the official repo already has real weight blobs in the local
+    hub cache (any snapshot file > 1 MB). stdlib-only, env-aware, cheap.
+
+    Used to stop the classic duplication bug: with a mirror configured, a
+    machine that already downloaded the OFFICIAL weights must keep loading
+    them — remapping the id to models--<mirror>--... would make every loader
+    treat the repo as missing and start a full second download (doubling the
+    disk usage) even though the weights are sitting right there.
+    """
+    snapshots = hub_cache_dir() / ("models--" + repo_id.replace("/", "--")) / "snapshots"
+    if not snapshots.is_dir():
+        return False
+    for path in snapshots.rglob("*"):
+        try:
+            if path.is_file() and path.stat().st_size > 1_000_000:
+                return True
+        except OSError:
+            continue
+    return False
+
+
 def mirror_model_id(model_id: str | None, official_default: str) -> str:
     """Engine-side resolution: map only official defaults, pass customs through.
 
@@ -105,8 +127,12 @@ def mirror_model_id(model_id: str | None, official_default: str) -> str:
     - official_default given -> mirror if configured
     - anything else          -> returned untouched (local path / custom repo),
       unless an exact "repos" override exists for it in hf_mirror.json
+    - BUT when the official repo's weights are already in the local cache the
+      official id is always kept: loading a mirror copy would re-download.
     """
     base = (model_id or "").strip() or official_default
+    if base == official_default and official_weights_cached(base):
+        return base
     cfg = load_config()
     repos = cfg.get("repos") or {}
     if base in repos:

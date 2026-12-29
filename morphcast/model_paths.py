@@ -215,7 +215,7 @@ def adopt_and_relocate() -> int:
         except Exception as exc:     # noqa: BLE001
             if dst.exists():
                 shutil.rmtree(dst, ignore_errors=True)
-            print(f"  FAILED {src.name}: {exc}\\n"
+            print(f"  FAILED {src.name}: {exc}\n"
                   f"  target drive full? Free space and re-run --adopt.")
             break
     if moved:
