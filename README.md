@@ -10,26 +10,26 @@ python -m morphcast            # opens the desktop window
 ```
 
 ```
-┌────────────┬──────────────────────────────┐
-│ SOURCE     │                              │
-│ webcam 0 ▾ │                              │
-│ MODEL      │        live preview          │
-│ rival-rt ▾ │                              │
-│ LOOK       │                              │
-│ neon ▾     │                              │
-│ REFERENCE  │                              │
-│ [Load…]    │                              │
-│ LIP SYNC   │                              │
-│ ☑ guard    │                              │
-│ MIC        │                              │
-│ usb ▾      │                              │
-│ LICENSE    │                              │
-│ 12d left   │                              │
-│ LATENCY    │                              │
-│ E2E 29ms   │                              │
-├────────────┴──────────────────────────────┤
-│ running · 32 fps · 960×540                │
-└───────────────────────────────────────────┘
+┌────────────┬──────────────────────────────────┐
+│ SOURCE     │                                  │
+│ webcam 0 ▾ │                                  │
+│ MODEL      │        live preview              │
+│ rival-rt ▾ │                                  │
+│ LOOK       │                                  │
+│ neon ▾     │                                  │
+│ REFERENCE  │                                  │
+│ [Load…]    │                                  │
+│ LIP SYNC   │                                  │
+│ ☑ guard    │                                  │
+│ MIC        │                                  │
+│ usb ▾      │                                  │
+│ LICENSE    │                                  │
+│ 12d left   │                                  │
+│ LATENCY    │                                  │
+│ E2E 29ms   │                                  │
+├────────────┴──────────────────────────────────┤
+│ running · 32 fps · 960×540                    │
+└───────────────────────────────────────────────┘
 ```
 
 ## The model choice: Rival RT (default)
@@ -587,6 +587,7 @@ latency monitor (camera read+age · mic age+buffer · per-stage · e2e p50/p95)
 | --- | --- |
 | App folder looks small — did the models download? | Models live in `<app>\models\hf` (v1.9.1+; older builds used `C:\Users\<you>\.cache\huggingface\hub`, which the first v1.9.1 start moves in automatically). Check, don't guess: `python scripts/download_models.py --status` (or `python -m morphcast --models-status`) shows FOUND / PARTIAL / MISSING per model with real sizes and the exact folder. A ~1 GB app folder without `models\hf` is a complete baseline install and the Lightweight engine runs fine. Missing weights: re-run `setup.bat` or `python scripts/download_models.py --tier all` (resumable). |
 | After an update, setup started downloading everything again / disk filled up | v1.9.0 resolved weights through the mirror account first and treated your finished official-name cache as missing — fixed in v1.9.1: finished downloads are always skipped and partial ones resume in place, whichever name they were fetched under. To reclaim the space the double download ate: `python scripts/download_models.py --prune` (deletes `*.incomplete` partial files), then delete any duplicated `models--morphcam--*` folders it flags. |
+| `load failed: LucyEditPipeline is missing from this diffusers install` (weights all FOUND, but no swap) | v1.9.1 installs shipped without the diffusers stack — `LucyEditPipeline` first shipped in diffusers **0.38**. Fix without touching the weights: re-run `setup.bat` (installs/upgrades diffusers ≥ 0.38 + transformers/accelerate/gguf in place; `models\hf` is never re-downloaded), or manually `pip install -U "diffusers>=0.38"`. Until it loads, the CPU face swap works with no model at all: pick a REFERENCE photo → "face swap LIVE". |
 | `no microphone name matching "…"` | Run `python -m morphcast --list-mics` and copy the exact fragment; USB mics need a Refresh in the GUI. |
 | `Microphone support needs sounddevice` | `pip install sounddevice`; on Linux also `sudo apt install libportaudio2`. macOS: allow mic access in System Settings → Privacy → Microphone for your terminal/app. |
 | Mic listed but silent | Check OS privacy settings; some virtual cables need their driver app running. |
