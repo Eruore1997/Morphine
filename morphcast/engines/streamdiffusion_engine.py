@@ -39,14 +39,22 @@ class StreamDiffusionEngine(TransformEngine):
         import torch
 
         dtype = torch.float16
-        # Prefer the fp16 weight variant (what scripts/download_models.py fetches
-        # — a ~2.3 GB subset instead of the 12.9 GB full repo); fall back to a
-        # plain load for local dirs or repos without fp16 variants.
+        # safety_checker off on purpose: a 20-40 fps pipeline must not run a
+        # 1.2 GB classifier, and leaving it to AUTO made diffusers fetch extra
+        # components from the Hub AT LOAD TIME — on a rate-limited line that
+        # sat at "0/5 [00:00<?, ?it/s]" and read as a hang (v1.9.2 report).
+        # dtype (not torch_dtype): the old spelling is deprecated in diffusers
+        # and filled the terminal with FutureWarnings on first load.
+        kwargs = dict(dtype=dtype, safety_checker=None, requires_safety_checker=False)
+        # Local first: setup.bat already placed the fp16 subset in models\hf,
+        # so a finished install loads with the network unplugged. Only an
+        # incomplete install falls back to the Hub — which then fetches just
+        # the missing pieces (finished files are never re-downloaded).
         try:
             self._pipe = AutoPipelineForImage2Image.from_pretrained(
-                self.model_id, torch_dtype=dtype, variant="fp16")
-        except Exception:  # noqa: BLE001 — no fp16 variant or local fp32 dir
-            self._pipe = AutoPipelineForImage2Image.from_pretrained(self.model_id, torch_dtype=dtype)
+                self.model_id, variant="fp16", local_files_only=True, **kwargs)
+        except Exception:  # noqa: BLE001 — no fp16 variant, partial weights, or local dir
+            self._pipe = AutoPipelineForImage2Image.from_pretrained(self.model_id, **kwargs)
         self._pipe.to("cuda")
         try:
             self._pipe.unet = torch.compile(self._pipe.unet, mode="reduce-overhead", fullgraph=True)

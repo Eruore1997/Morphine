@@ -11,7 +11,9 @@ cryptography>=42            # optional: fast Ed25519 for license keys (pure-Pyth
 pytest>=8                   # tests (tests/test_licensing.py, tests/test_latency.py)
 
 # ── GPU engines (install on the NVIDIA rig; CUDA build of torch first) ──
-# pip install torch --index-url https://download.pytorch.org/whl/cu124
+# pip install torch torchvision --index-url https://download.pytorch.org/whl/cu124
+# (torchvision from the SAME index — without it diffusers 0.38+ warns
+#  "'CLIPImageProcessor' requires torchvision (not installed)" at load time)
 #
 # Lucy Edit Dev needs the Lucy integration, which first shipped in
 # diffusers 0.38 (LucyEditPipeline). Older installs fail with

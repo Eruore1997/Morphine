@@ -105,15 +105,16 @@ class QwenEditEngine(TransformEngine):
         try:
             from diffusers import QwenImageEditPlusPipeline
 
+            # dtype (not torch_dtype): deprecated spelling, FutureWarning noise
             self._pipe = QwenImageEditPlusPipeline.from_pretrained(
-                self.model_id, torch_dtype=torch.bfloat16, **kwargs)
+                self.model_id, dtype=torch.bfloat16, **kwargs)
         except ImportError:
             # older diffusers: 2509 needs the Plus pipeline; fall back to the
             # single-image pipeline (reference ignored with a warning)
             from diffusers import QwenImageEditPipeline
 
             self._pipe = QwenImageEditPipeline.from_pretrained(
-                self.model_id, torch_dtype=torch.bfloat16, **kwargs)
+                self.model_id, dtype=torch.bfloat16, **kwargs)
             self.on_status("diffusers lacks QwenImageEditPlusPipeline — reference images ignored")
         if self.low_vram:
             self._pipe.enable_model_cpu_offload()

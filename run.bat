@@ -34,6 +34,7 @@ python -m morphcast %*
 if errorlevel 1 (
   echo.
   echo Morphcast exited with an error. Screenshot this window and report it.
+  if exist morphcast.log echo The crash log morphcast.log in this folder holds the full traceback - include it in the report.
   pause
 )
 endlocal

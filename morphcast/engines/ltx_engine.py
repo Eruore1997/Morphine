@@ -40,7 +40,10 @@ class LTXEngine(TransformEngine):
             # fetched by scripts/download_models.py)
             self._pipe = LTXPipeline.from_single_file(self.model_id, torch_dtype=dtype)
         else:
-            self._pipe = LTXPipeline.from_pretrained(self.model_id, torch_dtype=dtype)
+            # dtype (not torch_dtype): deprecated spelling, FutureWarning noise.
+            # from_single_file above KEEPS torch_dtype — current diffusers still
+            # takes the old kwarg there.
+            self._pipe = LTXPipeline.from_pretrained(self.model_id, dtype=dtype)
         self._pipe.to("cuda")
 
     def transform(self, frame: Frame, prompt: str, strength: float = 0.7) -> Frame:

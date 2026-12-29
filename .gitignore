@@ -13,3 +13,6 @@ issuer/ledger.json
 issuer/revoked.json
 issuer/heartbeats/
 issuer/*.audit.json
+
+# crash log written by morphcast/__main__.py at the app root
+morphcast.log
