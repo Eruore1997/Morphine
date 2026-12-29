@@ -141,7 +141,7 @@ def test_adopt_respects_pinned_env(monkeypatch, tmp_path):
             / "models--stabilityai--sd-turbo").exists()
 
 
-# ── prune ──────────────────────────────────────────────────────────────
+# ── prune ──────────────────────────────────────────────────────────────────
 
 def test_prune_incomplete_deletes_only_partials(tmp_path):
     root = tmp_path / "hub"
