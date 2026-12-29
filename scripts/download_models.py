@@ -5,7 +5,18 @@ Why a downloader instead of models inside the repo/zip?
   GitHub hard-caps single files at 100 MB and the weights run 2.5–58 GB per
   model, so models can never live in a Git repo or a normal zip. Instead you
   run ONE command at install time; downloads are resumable, public (no API
-  key), and cached under HF_HOME. Re-running skips what you already have.
+  key), and cached in the app's own models/ folder. Re-running skips what
+  you already have — a finished download is NEVER fetched again, no matter
+  which repo name (official or mirror) it landed under.
+
+Weight storage (v1.9.1+)
+  Weights live INSIDE the app folder: <app>/models/hf (move the whole home
+  with MORPHCAST_MODELS_DIR; a pre-set HF_HOME/HF_HUB_CACHE always wins).
+  The first app start moves whatever it finds in the old user-profile cache
+  (~/.cache/huggingface) into that folder automatically — no re-download.
+  Manual controls:
+    python scripts/download_models.py --adopt    # move old-cache folders in
+    python scripts/download_models.py --prune    # delete *.incomplete partials
 
 Usage
   python scripts/download_models.py --list                 # sizes per tier
@@ -171,7 +182,7 @@ def ensure_segmenter_weights() -> bool:
     return path is not None
 
 
-# ── status: what actually landed on disk? ──────────────────────────────────
+# ── status: what actually landed on disk? ──────────────────────────────
 def hub_cache_dir() -> Path:
     """Mirror huggingface_hub's cache resolution without importing it.
 
@@ -218,6 +229,21 @@ def locate_repo(repo: str, root: Path | None) -> Path | None:
     return None
 
 
+def existing_cache_name(repo: str) -> str | None:
+    """models--<name> folder that already holds bytes for this repo (official
+    first, then mirror). A follow-up download must resume THERE — fetching
+    the same weights under the other name would fork a twin copy and double
+    the disk usage (the v1.9.0 mirror bug)."""
+    candidates = ["models--" + repo.replace("/", "--")]
+    mirror = mirror_repo_for(repo)
+    if mirror:
+        candidates.append("models--" + mirror.replace("/", "--"))
+    for name in candidates:
+        if (hub_cache_dir() / name).is_dir():
+            return name
+    return None
+
+
 def repo_state(repo: str, patterns: list[str] | None, root: Path | None) -> dict:
     """FOUND / PARTIAL / MISSING with real on-disk size for one repo."""
     path = locate_repo(repo, root)
@@ -250,6 +276,69 @@ def scope_keys(tier: str | None, for_engine: str | None) -> list[str]:
     return list(dict.fromkeys(keys)) or list(ENTRIES)   # no scope → everything
 
 
+def legacy_cache_note() -> str | None:
+    """One-line hint when the old user-profile cache still holds folders."""
+    try:
+        from morphcast.model_paths import default_legacy_cache, dir_gb
+    except ImportError:
+        return None
+    legacy = default_legacy_cache()
+    active = hub_cache_dir()
+    try:
+        if legacy.resolve() == active.resolve() or not legacy.is_dir():
+            return None
+    except OSError:
+        return None
+    dirs = [d for d in legacy.glob("models--*") if d.is_dir()]
+    if not dirs:
+        return None
+    gb = sum(dir_gb(d) for d in dirs)
+    return (f"  old cache        : {legacy} still holds {len(dirs)} model "
+            f"folder(s), {gb:.1f} GB\n"
+            f"                     merge them in: python scripts/download_models.py --adopt"
+            f"   ·  reclaim space: --prune")
+
+
+def cmd_prune() -> int:
+    """Delete *.incomplete partial-download leftovers in every cache location
+    we know about. Safe: an .incomplete file is just the unfinished tail of an
+    interrupted download — the affected file simply fetches from scratch next
+    time; finished weights are never touched."""
+    from morphcast.model_paths import default_legacy_cache, dir_gb, prune_incomplete
+
+    total_files, total_gb = 0, 0.0
+    active = hub_cache_dir()
+    legacy = default_legacy_cache()
+    roots: list[tuple[str, Path]] = [("active weights home", active)]
+    try:
+        same = legacy.resolve() == active.resolve()
+    except OSError:
+        same = False
+    if not same:
+        roots.append(("old user-profile cache", legacy))
+    for label, root in roots:
+        print(f"{label}: {root}")
+        if not root.is_dir():
+            print("  nothing there\n")
+            continue
+        count, gb = prune_incomplete(root)
+        total_files += count
+        total_gb += gb
+        print(f"  deleted {count} partial file(s) — {gb:.2f} GB freed")
+        if label.startswith("old"):
+            twins = [d.name for d in legacy.glob("models--*")
+                     if (active / d.name).is_dir()]
+            if twins:
+                dup_gb = sum(dir_gb(legacy / n) for n in twins)
+                print(f"  NOTE: {len(twins)} folder(s) are duplicated in the "
+                      f"active home ({dup_gb:.1f} GB). Once the app runs fine "
+                      f"from the new home, delete the old copies to reclaim "
+                      f"that space.")
+        print()
+    print(f"total freed: {total_gb:.2f} GB ({total_files} file(s))")
+    return 0
+
+
 def cmd_status(tier: str | None = None, for_engine: str | None = None,
                root: Path | None = None, quiet: bool = False) -> int:
     """Print which weights are on disk right now; exit 5 when something is missing."""
@@ -270,8 +359,11 @@ def cmd_status(tier: str | None = None, for_engine: str | None = None,
     if not quiet:
         print("== Morphcast model status ==")
         print(f"  weights location : {store}"
-              + ("  (--root staging)" if root is not None else "  (Hugging Face cache)"))
+              + ("  (--root staging)" if root is not None else ""))
         print(f"  weight source    : {describe_mirror()}")
+        old = legacy_cache_note()
+        if old:
+            print(old)
         seg_size = f"{seg['gb']:.2f} GB" if seg["gb"] > 0 else "—"
         print(f"  {'person segmentation (selfie_segmenter)':<47}{seg_state:<10}{seg_size:>9}   tiny · every engine")
         print(f"{'  model':<47}{'state':<10}{'on disk':>9}   expected")
@@ -310,6 +402,12 @@ def download(entry: Entry, quant: str | None, root: Path | None, dry: bool) -> N
     if dry:
         print("  [dry-run] nothing downloaded")
         return
+    if root is None:
+        done = repo_state(entry.repo, patterns, None)
+        if done["state"] == "FOUND":
+            print(f"  already on disk ({done['gb']:.1f} GB) — skipping, "
+                  "nothing to download")
+            return
     try:
         from huggingface_hub import snapshot_download
     except ImportError:
@@ -333,12 +431,35 @@ def download(entry: Entry, quant: str | None, root: Path | None, dry: bool) -> N
     if root is not None:
         print(f"  -> {root / entry.repo.replace('/', '__')}")
     else:
-        print("  -> Hugging Face cache (HF_HOME), reused on every later run")
+        print("  -> the app's models/hf cache (or your HF_HOME), reused on every later run")
 
-    # mirror first (your account survives upstream takedowns/gates), then
-    # fall back to the official repo if the mirror is unreachable
+    # Whichever cache folder already holds bytes for this repo WINS — resume
+    # it in place. Only when nothing exists yet do we prefer the mirror
+    # (your account survives upstream takedowns/gates), falling back to the
+    # official repo if the mirror is unreachable. Starting a fresh copy under
+    # the other name would duplicate tens of GB (the v1.9.0 bug).
     mirror = mirror_repo_for(entry.repo)
-    if mirror:
+    official_name = "models--" + entry.repo.replace("/", "--")
+    have = existing_cache_name(entry.repo)
+    if have == official_name:
+        print(f"  source: {entry.repo}  (official — continuing the existing download)")
+        try:
+            _fetch(entry.repo)
+        except Exception as exc:  # noqa: BLE001
+            print(f"  download failed: {exc}\n  (gated repo? run: huggingface-cli login — then retry)")
+            sys.exit(1)
+        print("  done (resumable — re-running skips finished files)")
+        return
+    if have is not None and mirror:
+        print(f"  source: {mirror}  (your mirror — continuing the existing download)")
+        try:
+            _fetch(mirror)
+            print("  done (resumable — re-running skips finished files)")
+            return
+        except Exception as exc:  # noqa: BLE001 — SystemExit passes through
+            print(f"  mirror failed: {exc}")
+            print(f"  falling back to official {entry.repo}")
+    elif mirror:
         print(f"  source: {mirror}  (your mirror)")
         try:
             _fetch(mirror)
@@ -347,7 +468,8 @@ def download(entry: Entry, quant: str | None, root: Path | None, dry: bool) -> N
         except Exception as exc:  # noqa: BLE001 — SystemExit passes through
             print(f"  mirror failed: {exc}")
             print(f"  falling back to official {entry.repo}")
-    print(f"  source: {entry.repo}  (official)")
+    else:
+        print(f"  source: {entry.repo}  (official)")
     try:
         _fetch(entry.repo)
     except Exception as exc:  # noqa: BLE001
@@ -385,6 +507,14 @@ def main(argv: list[str] | None = None) -> int:
                              "overrides MORPHCAST_HF_MIRROR_OWNER and hf_mirror.json")
     parser.add_argument("--no-mirror", action="store_true",
                         help="ignore any configured mirror and use official repos only")
+    parser.add_argument("--adopt", action="store_true",
+                        help="move weights from the old user-profile cache "
+                             "(~/.cache/huggingface) into the app's models/hf "
+                             "folder — normally automatic on first app start")
+    parser.add_argument("--prune", action="store_true",
+                        help="delete *.incomplete partial-download leftovers "
+                             "from every known cache location and report the "
+                             "space freed")
     parser.add_argument("--dry-run", action="store_true", help="list what would be downloaded")
     args = parser.parse_args(argv)
 
@@ -395,6 +525,15 @@ def main(argv: list[str] | None = None) -> int:
         cli_override(args.mirror_owner)
     elif args.no_mirror:
         cli_override("")     # force official-only, ignore env + json
+
+    if args.adopt:
+        from morphcast.model_paths import adopt_and_relocate
+
+        adopt_and_relocate()
+        return 0
+
+    if args.prune:
+        return cmd_prune()
 
     if args.list:
         print("Morphcast weight bundles (all public Hugging Face, no API keys):\n")
