@@ -391,9 +391,9 @@ def main(argv: list[str] | None = None) -> int:
         status = gate.evaluate()
         print(f"device id    : {status.device_id}")
         if status.state == "active":
-            print(f"license      : {status.license_id} ({status.tier}) · {status.remaining_text()} · "
-                  f"{status.bound}-bound · expires "
-                  f"{time.strftime('%Y-%m-%d %H:%M', time.localtime(status.expires_at))}")
+            print(f"license      : {status.license_id} ({status.tier}) · "
+                  f"{status.remaining_text() or 'active'} · {status.bound or 'not'}-bound · "
+                  f"valid until {status.valid_until_text}")
             print("usage trail  : python -m morphcast --export-audit audit.json")
             return 0
         print(f"state        : LOCKED [{status.reason}] — {status.detail}")
