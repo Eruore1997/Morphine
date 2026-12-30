@@ -8,7 +8,7 @@ time). Compute splits three ways: this computer, a self-hosted cloud GPU
 worker (morphcast.cloud_worker), or a hosted API — no accounts, no chat.
 """
 
-__version__ = "1.9.3"
+__version__ = "1.9.4"
 
 # First import wins the race against huggingface_hub: point the HF cache at
 # <app>/models/hf and move any old user-profile cache in before torch,

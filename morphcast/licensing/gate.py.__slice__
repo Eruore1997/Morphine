@@ -1,0 +1,14 @@
+    @property
+    def valid_until_text(self) -> str:
+        """Human 'valid until' stamp for status lines.
+
+        ``expires_at == 0`` means NO expiry (the open test build, or an
+        intentionally unbounded key) — it must never be formatted through
+        ``time.localtime(0)``, which printed as "1969-12-31" and made every
+        test build look expired on the installer screen.
+        """
+        if not self.expires_at:
+            return "no expiry (open test build)"
+        return time.strftime("%Y-%m-%d %H:%M", time.localtime(self.expires_at))
+
+    def remaining_text(self) -> str:
