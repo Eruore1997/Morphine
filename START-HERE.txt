@@ -10,10 +10,10 @@ WHAT YOU WILL SEE (v1.7)
   * The old "synthetic shape" overlay is gone. Without the segmentation
     model the OUTPUT panel shows your real camera picture cleanly, and the
     status bar says "no segmentation model yet - background/scene swap off"
-    and the character swap is NOT affected: pick a REFERENCE photo + load
-    the model. The 0.25 MB file auto-fetches from mirrors (Google host,
-    then Hugging Face / hf-mirror.com); once present, background and scene
-    swaps go live (status: "person segmentation active").
+    and the face + outfit swaps are NOT affected: pick a REFERENCE photo
+    and both run on CPU. The 0.25 MB file auto-fetches from mirrors (Google
+    host, then Hugging Face / hf-mirror.com); once present, background and
+    scene swaps go live (status: "person segmentation active").
   * An external webcam that opens but only delivers black frames is now
     detected: Morphcast retries other backends automatically and shows a
     clear error instead of a black panel.
@@ -53,10 +53,18 @@ EVERY DAY USE
 
 GETTING THE FIRST CHARACTER SWAP
   * Pick a REFERENCE photo in the app (a picture of the character you
-    want to become). The CPU face swap puts that face on you instantly -
-    no model load, works on any machine. The status bar says
-    "face swap LIVE" when it is on you; "look straight at the camera"
-    just means it needs to see your face first.
+    want to become). Two CPU swaps fire instantly - no model load, works
+    on any machine:
+      - FACE: the photo's face replaces yours (MediaPipe FaceMesh +
+        Delaunay warp). "face swap LIVE" = it is on you.
+      - OUTFIT (v1.9.5): the photo's clothes are warped onto YOUR body,
+        pose-tracked from your shoulders/elbows/wrists/hips. "outfit swap
+        LIVE - you are wearing the reference outfit" = the character
+        swap is running. If it says "step back so your shoulders AND
+        hips are in frame": the torso skeleton needs both ends visible -
+        step back from the desk or raise the camera. The photo also
+        needs the person's shoulders + hips visible (a face-only crop
+        gives face swap without outfit swap).
   * The LOOK presets (Neon Ronin, Golden Idol, ...) restyle the picture;
     with a GPU engine loaded they are AI renders, not just colour.
   * Press Load model to bring up the big engines (Rival RT / Lucy Edit
