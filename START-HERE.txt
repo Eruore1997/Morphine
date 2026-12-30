@@ -9,9 +9,11 @@ WHAT YOU WILL SEE (v1.7)
     the reason - the app NEVER silently falls back to a fake demo anymore.
   * The old "synthetic shape" overlay is gone. Without the segmentation
     model the OUTPUT panel shows your real camera picture cleanly, and the
-    status bar says "no segmentation model yet - clean camera passthrough".
-    setup.bat installs that model automatically; once present, background
-    and scene swaps go live (status: "person segmentation active").
+    status bar says "no segmentation model yet - background/scene swap off"
+    and the character swap is NOT affected: pick a REFERENCE photo + load
+    the model. The 0.25 MB file auto-fetches from mirrors (Google host,
+    then Hugging Face / hf-mirror.com); once present, background and scene
+    swaps go live (status: "person segmentation active").
   * An external webcam that opens but only delivers black frames is now
     detected: Morphcast retries other backends automatically and shows a
     clear error instead of a black panel.
