@@ -25,6 +25,7 @@ from . import __version__ as APP_VERSION
 from .config import PipelineConfig, looks_table
 from .capture import camera_devices, is_virtual_camera
 from .engines import ENGINE_INFO, LightweightEngine, build_engine
+from .characterswap import ReferenceCharacterSwap
 from .faceswap import ReferenceFaceSwap
 from .gpu_route import check_token, resolve
 from .latency import LatencyMonitor
@@ -354,6 +355,10 @@ class Worker(_WorkerBase):
         self._swap_waiting_announced = False   # "look at the camera" fires once per gap
         self._swap_warned = False
         self._no_ref_hinted = False            # one-time "pick a reference" tip
+        self.charswap = ReferenceCharacterSwap()
+        self._outfit_announced = False          # "outfit swap LIVE" fires once
+        self._outfit_waiting_announced = False  # "step back" fires once per gap
+        self._outfit_warned = False
         if cfg.lip_sync:
             from .lipsync import LipSyncGuard
 
@@ -400,9 +405,9 @@ class Worker(_WorkerBase):
             # raw camera on purpose — say once what makes the swap visible
             self._no_ref_hinted = True
             self.statusChanged.emit(
-                "tip: pick a REFERENCE photo — the CPU face swap puts that "
-                "character's face on you instantly, no model needed; the "
-                "LOOK presets restyle everything else")
+                "tip: pick a REFERENCE photo — the CPU swaps put that "
+                "character's FACE and OUTFIT on you instantly, no model "
+                "needed; the LOOK presets restyle everything else")
         self._timer = QTimer()
         self._timer.timeout.connect(self._tick)
         self._timer.start(max(16, int(1000 / self.cfg.engine.fps)))
@@ -528,9 +533,12 @@ class Worker(_WorkerBase):
             if engine is not None and getattr(engine, "supports_reference", False):
                 engine.set_reference(None)
             self.faceswap.clear_reference()
+            self.charswap.clear_reference()
             self._swap_announced = False
             self._swap_waiting_announced = False
-            self.statusChanged.emit("reference cleared — face swap off, presets restored")
+            self._outfit_announced = False
+            self._outfit_waiting_announced = False
+            self.statusChanged.emit("reference cleared — face + outfit swap off, presets restored")
             return
         from .reference import load_reference
 
@@ -539,36 +547,54 @@ class Worker(_WorkerBase):
             self.statusChanged.emit(f"could not read reference image: {path}")
             return
         face_found = False
+        outfit_found = False
         if self.faceswap_enabled:
             face_found = self.faceswap.set_reference(ref)
+            # the character swap: the photo person's OUTFIT warped onto your
+            # body (pose-tracked, CPU) — the half the face swap never covered
+            outfit_found = self.charswap.set_reference(ref)
         if engine is not None and getattr(engine, "supports_reference", False):
             engine.set_reference(ref)
+        self._outfit_announced = False
+        self._outfit_waiting_announced = False
         if engine is None:
             # engine not created yet (Start builds the baseline) — say so
             # instead of swallowing the pick silently
             self.statusChanged.emit(
-                "reference saved — face swap + recolour activate when the pipeline starts")
+                "reference saved — face + outfit swap + recolour activate "
+                "when the pipeline starts")
             return
+        pieces = []
         if face_found:
+            pieces.append("face swap ON")
+        if outfit_found:
+            pieces.append("outfit swap ON — CPU character swap: you wear the "
+                          "photo's clothes, pose-tracked")
+        if pieces:
             extra = " + palette recolour" if getattr(engine, "name", "") == "lightweight" else ""
-            self.statusChanged.emit(f"reference active — face swap ON{extra}")
+            self.statusChanged.emit(f"reference active — {' + '.join(pieces)}{extra}")
         elif not self.faceswap_enabled:
-            self.statusChanged.emit("reference active — recolour only (face swap is ticked off)")
-        elif not self.faceswap.available:
+            self.statusChanged.emit("reference active — recolour only (face + outfit swap are ticked off)")
+        elif not self.faceswap.available or not self.charswap.available:
             self.statusChanged.emit(
-                "reference active — recolour only. Face swap needs mediapipe: "
-                "pip install mediapipe (setup.bat does it)")
+                "reference active — recolour only. Face/outfit swap needs "
+                "mediapipe: pip install mediapipe (setup.bat does it)")
         else:
             self.statusChanged.emit(
-                "reference active — recolour only: NO FACE FOUND in the photo. "
-                "Face swap needs a clear, frontal, well-lit face")
+                "reference active — recolour only: no usable face or body in "
+                "the photo. Face swap needs a clear, frontal face; outfit swap "
+                "needs the person's shoulders AND hips visible")
 
     def on_faceswap(self, enabled: bool) -> None:
+        """The checkbox drives BOTH reference swaps (face + outfit)."""
         self.faceswap_enabled = enabled
         if not enabled:
             self.faceswap.clear_reference()
+            self.charswap.clear_reference()
             self._swap_announced = False
-            self.statusChanged.emit("face swap off — reference used for recolour only")
+            self._outfit_announced = False
+            self._outfit_waiting_announced = False
+            self.statusChanged.emit("reference swap off — presets + recolour only")
         elif self.reference_path:
             # re-arm with the path the user already picked
             self.on_reference(self.reference_path)
@@ -672,11 +698,11 @@ class Worker(_WorkerBase):
             if mode == "passthrough":
                 self.statusChanged.emit(
                     "no segmentation model yet — background/scene swap off; "
-                    "the camera passes through clean. Character swap is NOT "
-                    "affected: pick a REFERENCE photo + load the model. The "
-                    "0.25 MB segmentation file auto-fetches from mirrors "
-                    "(Google host → Hugging Face → hf-mirror.com), or "
-                    "setup.bat installs it")
+                    "the camera passes through clean. Face + outfit swap are "
+                    "NOT affected: pick a REFERENCE photo and both run on "
+                    "CPU. The 0.25 MB segmentation file auto-fetches from "
+                    "mirrors (Google host → Hugging Face → hf-mirror.com), "
+                    "or setup.bat installs it")
             else:
                 self.statusChanged.emit(
                     "person segmentation active — background swap enabled")
@@ -708,6 +734,33 @@ class Worker(_WorkerBase):
             elif not self._swap_waiting_announced:
                 self._swap_waiting_announced = True
                 self.statusChanged.emit("face swap waiting — look straight at the camera")
+
+        if self.faceswap_enabled and self.charswap.has_reference:
+            # the character swap: the reference outfit warped onto your body,
+            # pose-tracked — this is the end-goal path the face swap started
+            with monitor.stage("outfit"):
+                try:
+                    s = 0.55 + 0.45 * (self.current_strength / 100.0)
+                    dressed = self.charswap.swap(frame.image, frame.matte, s)
+                except Exception as exc:  # noqa: BLE001 — never kill the loop
+                    if not self._outfit_warned:
+                        self._outfit_warned = True
+                        self.statusChanged.emit(f"outfit swap error: {exc}")
+                    dressed = None
+            if dressed is not None:
+                frame = Frame(image=dressed, matte=frame.matte,
+                              meta={**frame.meta, "outfitswap": True})
+                if not self._outfit_announced:
+                    self._outfit_announced = True
+                    self._outfit_waiting_announced = False
+                    self.statusChanged.emit(
+                        "outfit swap LIVE — you are wearing the reference "
+                        "outfit (CPU character swap, pose-tracked)")
+            elif not self._outfit_waiting_announced:
+                self._outfit_waiting_announced = True
+                self.statusChanged.emit(
+                    "outfit swap waiting — step back so your shoulders AND "
+                    "hips are in frame")
 
         if engine is not None:
             try:
@@ -923,7 +976,8 @@ class MainWindow(_WindowBase):  # noqa: F821 — _WindowBase is QMainWindow when
         self.ref_thumb.setMinimumHeight(56)
         self.ref_thumb.setWordWrap(True)
         left.addWidget(self.ref_thumb)
-        self.faceswap_box = QCheckBox("Face swap — the reference face replaces mine (CPU)")
+        self.faceswap_box = QCheckBox(
+            "Reference swap — the photo's face AND outfit replace mine (CPU)")
         self.faceswap_box.setChecked(True)
         left.addWidget(self.faceswap_box)
 
