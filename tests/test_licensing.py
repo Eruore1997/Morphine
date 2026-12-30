@@ -273,3 +273,26 @@ def test_lock_reasons_are_stable_codes(keys, env):
     assert gate.activate("nonsense").reason == "malformed"
     other = crypto.generate_seed()
     assert gate.activate(issue_token(other, days=1)[0]).reason == "bad_signature"
+
+
+# ── status text: expires_at = 0 means "no expiry", never 1969 ───────────────
+# Field report (v1.9.3): the installer screen printed "TESTBUILD-OPEN …
+# expires 1969-12-31" because the open build's expires_at=0.0 was formatted
+# through time.localtime(0) — epoch zero, the year before 1970. Status lines
+# now go through LicenseStatus.valid_until_text, which special-cases 0.
+
+def test_open_build_status_has_no_expiry_text():
+    from morphcast.licensing.gate import _open_status
+
+    st = _open_status("MCDEV-TEST-DEVICE")
+    assert st.active and st.expires_at == 0.0
+    assert st.remaining_text() == ""
+    assert st.valid_until_text == "no expiry (open test build)"
+
+
+def test_valid_until_text_formats_real_expiry():
+    from morphcast.licensing.gate import LicenseStatus
+
+    st = LicenseStatus(state="active", expires_at=1_800_000_000)
+    expected = time.strftime("%Y-%m-%d %H:%M", time.localtime(1_800_000_000))
+    assert st.valid_until_text == expected

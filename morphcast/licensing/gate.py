@@ -91,6 +91,19 @@ class LicenseStatus:
     def locked(self) -> bool:
         return self.state in ("locked", "missing")
 
+    @property
+    def valid_until_text(self) -> str:
+        """Human 'valid until' stamp for status lines.
+
+        ``expires_at == 0`` means NO expiry (the open test build, or an
+        intentionally unbounded key) — it must never be formatted through
+        ``time.localtime(0)``, which printed as "1969-12-31" and made every
+        test build look expired on the installer screen.
+        """
+        if not self.expires_at:
+            return "no expiry (open test build)"
+        return time.strftime("%Y-%m-%d %H:%M", time.localtime(self.expires_at))
+
     def remaining_text(self) -> str:
         if not self.expires_at:
             return ""
@@ -119,7 +132,7 @@ class LicenseGate:
         self.clock = clock
         self._last_post = 0.0
 
-    # ── helpers ──────────────────────────────────────────────────────
+    # ── helpers ──────────────────────────────────────────────────
     def _locked(self, reason: str, detail: str = "") -> LicenseStatus:
         state = self.store.read()
         if state:
@@ -147,7 +160,7 @@ class LicenseGate:
             remaining_seconds=exp - now,
         )
 
-    # ── actions ──────────────────────────────────────────────────────
+    # ── actions ──────────────────────────────────────────────────
     def activate(self, token: str) -> LicenseStatus:
         """Verify and store a freshly pasted license key."""
         if not LICENSES_ENABLED:
@@ -240,7 +253,7 @@ class LicenseGate:
         self._post_heartbeat(state)
         return self._describe(payload, state)
 
-    # ── observation: online heartbeat (optional, best-effort) ────────
+    # ── observation: online heartbeat (optional, best-effort) ────
     def _post_heartbeat(self, state: dict[str, Any]) -> None:
         """POST the trail to the issuer's endpoint when configured online.
 
