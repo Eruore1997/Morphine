@@ -74,6 +74,19 @@ outfit or scene. Morphcast does the same locally:
   Works on every engine; the lip-sync guard pauses while the swap is
   live so it can't fight the new face. No face in the photo? Status bar
   says so and you get the palette recolour instead.
+- **Outfit swap (CPU, v1.9.5) — the actual character swap**: the same
+  reference photo also DRESSES you. MediaPipe Pose (33 body landmarks,
+  bundled in the wheel, offline) finds the photo person's shoulders,
+  elbows, wrists and hips once and yours every frame; OpenCV
+  piecewise-affine warps the photo's garment — torso pentagon plus four
+  pose-tracked sleeve strips — onto your body, gated through the person
+  matte so the room stays live and luma-adapted so it takes your
+  lighting. Zero GPU, zero extra downloads (same `mediapipe` wheel).
+  Status "outfit swap LIVE" means you are wearing the photo's clothes;
+  "step back so your shoulders AND hips are in frame" means the torso
+  skeleton needs both ends visible. Sleeves swap only when the arm
+  joints are visible in BOTH the photo and the camera — otherwise the
+  torso alone still swaps.
 - **Qwen Image Edit 2509** (Apache-2.0) is the true-conditioning engine:
   it edits your webcam frame from an instruction *plus* the reference
   image and renders a target plate in the background; the live loop then
@@ -86,8 +99,8 @@ outfit or scene. Morphcast does the same locally:
 - The image never leaves your machine; there is no upload anywhere.
 
 In the GUI: **REFERENCE IMAGE → Load image…** (png/jpg/webp), Clear to
-reset, and the **Face swap** checkbox right below it. On the CLI:
-`--reference target.jpg`.
+reset, and the **Reference swap** checkbox right below it (one switch
+for the face + outfit swaps). On the CLI: `--reference target.jpg`.
 
 Also new in v1.8: pressing **Start** auto-loads the selected model when
 its weights are already on disk (models genuinely fire on Start); if
@@ -590,7 +603,8 @@ latency monitor (camera read+age · mic age+buffer · per-stage · e2e p50/p95)
 | `load failed: LucyEditPipeline is missing from this diffusers install` (weights all FOUND, but no swap) | v1.9.1 installs shipped without the diffusers stack — `LucyEditPipeline` first shipped in diffusers **0.38**. Fix without touching the weights: re-run `setup.bat` (installs/upgrades diffusers ≥ 0.38 + transformers/accelerate/gguf in place; `models\hf` is never re-downloaded), or manually `pip install -U "diffusers>=0.38"`. Until it loads, the CPU face swap works with no model at all: pick a REFERENCE photo → "face swap LIVE". |
 | First pipeline load prints `'CLIPImageProcessor' requires torchvision (not installed)` and fetches a few files at `0/5` (v1.9.2 and older installed torch **without** torchvision) | Re-run `setup.bat` — v1.9.3 installs `torch + torchvision` together from the same CUDA index and never mixes CPU/CUDA builds. The app itself no longer depends on it: engine loads are local-first (`models\hf`, network unplugged when setup finished) and the realtime pipeline runs with the safety checker off, so load-time hub fetches can't stall the start. |
 | The window just closed while loading (no traceback anywhere) | Native crashes (access violations inside torch/Qt) print nothing by default. Since v1.9.3 every run appends to `<app>\morphcast.log` — faulthandler catches the hard exits and writes the Python stack. Re-run the app once, then open `morphcast.log` in the app folder and share the block under the newest `===== morphcast | … =====` header. |
-| Status bar keeps saying "no segmentation model" / "clean camera passthrough" and background swap never lights up | v1.9.3-and-older fetched the 0.25 MB person-segmentation file from `storage.googleapis.com`, which whole regions cannot reach — and every retry (setup.bat included) hit the same wall. v1.9.4 walks three sources: Google host → the official `litert-community` copy on Hugging Face → hf-mirror.com, and the log names the source that landed. Escape hatches: `MORPHCAST_SEG_MODEL_URL=<url>` (any link serving the file) or `MORPHCAST_SEG_MODEL=<path>` (a local copy). Character swap never needed this file: pick a REFERENCE photo + Load model. |
+| Status bar keeps saying "no segmentation model" / "clean camera passthrough" and background swap never lights up | v1.9.3-and-older fetched the 0.25 MB person-segmentation file from `storage.googleapis.com`, which whole regions cannot reach — and every retry (setup.bat included) hit the same wall. v1.9.4 walks three sources: Google host → the official `litert-community` copy on Hugging Face → hf-mirror.com, and the log names the source that landed. Escape hatches: `MORPHCAST_SEG_MODEL_URL=<url>` (any link serving the file) or `MORPHCAST_SEG_MODEL=<path>` (a local copy). Face + outfit swap never needed this file: pick a REFERENCE photo and both run on CPU. |
+| Status says `outfit swap waiting — step back so your shoulders AND hips are in frame` | The character swap needs the torso skeleton: shoulders AND hips visible in the camera. Step back from the desk or raise the camera. The photo itself needs the person's shoulders + hips too (a face-only crop gives face swap without outfit swap). Sleeves need the arm joints visible in both — hidden arms degrade to torso-only, never garbage. |
 | `no microphone name matching "…"` | Run `python -m morphcast --list-mics` and copy the exact fragment; USB mics need a Refresh in the GUI. |
 | `Microphone support needs sounddevice` | `pip install sounddevice`; on Linux also `sudo apt install libportaudio2`. macOS: allow mic access in System Settings → Privacy → Microphone for your terminal/app. |
 | Mic listed but silent | Check OS privacy settings; some virtual cables need their driver app running. |
