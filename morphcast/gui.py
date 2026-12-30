@@ -671,9 +671,12 @@ class Worker(_WorkerBase):
             self._matte_mode = mode
             if mode == "passthrough":
                 self.statusChanged.emit(
-                    "no segmentation model yet — clean camera passthrough "
-                    "(background/scene swap off). setup.bat installs it; "
-                    "the app keeps working meanwhile")
+                    "no segmentation model yet — background/scene swap off; "
+                    "the camera passes through clean. Character swap is NOT "
+                    "affected: pick a REFERENCE photo + load the model. The "
+                    "0.25 MB segmentation file auto-fetches from mirrors "
+                    "(Google host → Hugging Face → hf-mirror.com), or "
+                    "setup.bat installs it")
             else:
                 self.statusChanged.emit(
                     "person segmentation active — background swap enabled")
